@@ -58,6 +58,8 @@ public sealed class AppSettings
     /// <summary>Thumbnail timeline of recent captures at the bottom of the editor.</summary>
     public bool ShowRecentStrip { get; set; } = true;
     public int RecentStripCount { get; set; } = 40;
+    /// <summary>Opening a capture from the timeline (click or PageUp/PageDown) also copies it to the clipboard.</summary>
+    public bool CopyOnRecentSelect { get; set; } = true;
 
     // Capture overlay
     public bool ShowMagnifier { get; set; } = true;

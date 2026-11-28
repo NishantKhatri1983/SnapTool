@@ -69,7 +69,7 @@ internal sealed class RegionGrabber : IDisposable
         GdiFlush();
         Marshal.Copy(_bits, px, 0, _area.Width * _area.Height * 4);
         // GDI leaves the alpha byte at 0; make it opaque (a uint OR over the buffer is fast).
-        var words = MemoryMarshal.Cast<byte, uint>(px);
+        var words = MemoryMarshal.Cast<byte, uint>(px.AsSpan());
         for (int i = 0; i < words.Length; i++) words[i] |= 0xFF000000;
     }
 

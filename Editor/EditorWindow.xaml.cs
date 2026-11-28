@@ -590,7 +590,14 @@ public partial class EditorWindow : Window
     void LoadDocument(string path)
     {
         Board.CommitEdit();
-        if (string.Equals(path, _path, StringComparison.OrdinalIgnoreCase) && !_dirty) return;
+        if (string.Equals(path, _path, StringComparison.OrdinalIgnoreCase) && !_dirty)
+        {
+            // Clicking the capture that's already open still puts it on the clipboard.
+            if (App.Settings.CopyOnRecentSelect)
+                try { OutputService.CopyToClipboard(Imaging.LoadFile(path)); ShowMessage($"Copied {IOPath.GetFileName(path)} to the clipboard."); }
+                catch (Exception ex) { ShowMessage("Copy failed: " + ex.Message); }
+            return;
+        }
         if (!ConfirmDiscard()) return;
         BitmapSource image;
         try { image = Imaging.LoadFile(path); }
@@ -603,7 +610,13 @@ public partial class EditorWindow : Window
         UpdatePropBar();
         Fit();
         _recent.SetCurrent(path);
-        ShowMessage($"Opened {IOPath.GetFileName(path)}  ({image.PixelWidth} × {image.PixelHeight})   PageUp / PageDown: newer / older capture");
+        string copied = "";
+        if (App.Settings.CopyOnRecentSelect)
+        {
+            try { OutputService.CopyToClipboard(image); copied = " - copied to the clipboard"; }
+            catch (Exception ex) { copied = " - copy failed: " + ex.Message; }
+        }
+        ShowMessage($"Opened {IOPath.GetFileName(path)}  ({image.PixelWidth} × {image.PixelHeight}){copied}   PageUp / PageDown: newer / older capture");
     }
 
     /// <summary>Asks to save unsaved markup. False = the user cancelled.</summary>

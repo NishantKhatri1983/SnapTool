@@ -170,6 +170,7 @@
                             <ComboBox x:Name="RecentCountBox" MinWidth="70" Margin="8,0,6,0"/>
                             <TextBlock Text="images" VerticalAlignment="Center"/>
                         </StackPanel>
+                        <CheckBox x:Name="CopyOnRecentBox" Content="Copy a capture to the clipboard when I open it from the timeline"/>
                         <TextBlock Style="{StaticResource Hint}" Text="Editor changes apply to editor windows opened after saving."/>
                     </StackPanel>
                 </Border>

@@ -126,6 +126,7 @@ public partial class SettingsWindow : Window
         OverwriteBox.IsChecked = s.EditorSaveOverwrites;
         ConfirmBox.IsChecked = s.ConfirmCloseUnsaved;
         RememberBox.IsChecked = s.RememberLastToolStyle;
+        CopyOnRecentBox.IsChecked = s.CopyOnRecentSelect;
         RecentBox.IsChecked = s.ShowRecentStrip;
         SelectNearest(RecentCountBox, RecentCounts, s.RecentStripCount);
         RecentCountBox.IsEnabled = s.ShowRecentStrip;
@@ -182,6 +183,7 @@ public partial class SettingsWindow : Window
         s.EditorSaveOverwrites = OverwriteBox.IsChecked == true;
         s.ConfirmCloseUnsaved = ConfirmBox.IsChecked == true;
         s.RememberLastToolStyle = RememberBox.IsChecked == true;
+        s.CopyOnRecentSelect = CopyOnRecentBox.IsChecked == true;
         s.ShowRecentStrip = RecentBox.IsChecked == true;
         s.RecentStripCount = SelectedTag(RecentCountBox) is int n ? n : 40;
         s.ShowMagnifier = MagnifierBox.IsChecked == true;
