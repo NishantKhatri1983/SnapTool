@@ -484,6 +484,9 @@ public partial class EditorWindow : Window
         bool ctrl = mods.HasFlag(ModifierKeys.Control), shift = mods.HasFlag(ModifierKeys.Shift);
         e.Handled = true;
 
+        // After you click in the gallery it owns Delete / Ctrl+A / Esc; clicking the image hands the keys back.
+        if (_recent.IsKeyboardFocusWithin && _recent.HandleKey(key, mods)) return;
+
         if (ctrl)
         {
             switch (key)

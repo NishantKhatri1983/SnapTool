@@ -84,9 +84,7 @@ public sealed class TrayService : IDisposable
             _clickTimer.Stop();
             Run(App.Settings.TrayDoubleClickAction);
         };
-        _icon.BalloonTipClicked += (_, _) => { _balloonLive = false; _balloonTimer.Stop(); _balloonAction?.Invoke(); };
-        _icon.BalloonTipClosed += (_, _) => { _balloonLive = false; _balloonTimer.Stop(); };
-        _balloonTimer.Tick += (_, _) => ClearBalloon();
+        _icon.BalloonTipClicked += (_, _) => _balloonAction?.Invoke();
     }
 
     readonly WF.Timer _clickTimer = new();
@@ -124,32 +122,20 @@ public sealed class TrayService : IDisposable
     }
 
     /// <summary>
-    /// Windows queues balloons and shows each for ~5 s (it ignores the timeout), so a burst of quick captures would keep the
-    /// corner covered for as long as the queue is long. Instead only the newest balloon is ever shown: showing a new one
-    /// first removes the previous one, and a plain info balloon is taken down again after <see cref="BalloonLife"/>.
-    /// Removing is done by hiding and re-showing the icon, which drops its pending balloons.
+    /// Normal messages go to our own single toast (<see cref="ToastWindow"/>): Windows queues balloons and shows each for
+    /// ~5 s, so a burst of quick captures kept the corner covered until the whole queue had played out. Problems still use
+    /// a real balloon, since those should stay up until read.
     /// </summary>
     public void ShowBalloon(string title, string text, Action? onClick = null, bool error = false)
     {
-        if (_balloonLive) ClearBalloon();
+        if (!error)
+        {
+            ToastWindow.Notify(title, text, onClick);
+            return;
+        }
         _balloonAction = onClick;
-        _balloonLive = true;
-        _icon.ShowBalloonTip(4000, title, text, error ? WF.ToolTipIcon.Error : WF.ToolTipIcon.Info);
-        _balloonTimer.Stop();
-        if (!error) _balloonTimer.Start(); // problems stay up until replaced or dismissed
+        _icon.ShowBalloonTip(8000, title, text, WF.ToolTipIcon.Error);
     }
-
-    void ClearBalloon()
-    {
-        _balloonTimer.Stop();
-        _balloonLive = false;
-        _icon.Visible = false;
-        _icon.Visible = true;
-    }
-
-    const int BalloonLife = 2200;
-    bool _balloonLive;
-    readonly WF.Timer _balloonTimer = new() { Interval = BalloonLife };
 
     public void SetStatus(string? text) => _icon.Text = text == null ? "SnapTool" : ("SnapTool – " + text)[..Math.Min(63, ("SnapTool – " + text).Length)];
 
@@ -169,7 +155,7 @@ public sealed class TrayService : IDisposable
     public void Dispose()
     {
         _clickTimer.Dispose();
-        _balloonTimer.Dispose();
+        ToastWindow.CloseAll();
         _icon.Visible = false;
         _icon.Dispose();
     }

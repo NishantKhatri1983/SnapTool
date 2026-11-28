@@ -15,8 +15,8 @@ namespace SnapTool.Editor;
 
 /// <summary>
 /// Timeline of recent captures (newest first) along the bottom of the editor. Watches the save folder, so new
-/// captures appear immediately. Click = open here, Ctrl+click = new window, drag = drop the file into another app,
-/// right-click = more actions.
+/// captures appear immediately. Click = open here, Ctrl/Shift+click = select several, Delete = to the Recycle Bin,
+/// middle-click = new window, drag = drop the file(s) into another app, right-click = more actions.
 /// </summary>
 internal sealed class RecentStrip : Border
 {
@@ -32,14 +32,24 @@ internal sealed class RecentStrip : Border
     readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(400) };
     readonly Dictionary<string, (DateTime Stamp, BitmapSource Image)> _thumbs = new(StringComparer.OrdinalIgnoreCase);
     readonly List<string> _paths = new();
+    readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
+    static readonly SolidColorBrush SelectedBack = Freeze(new SolidColorBrush(Color.FromRgb(0xCC, 0xE0, 0xF6)));
     FileSystemWatcher? _watcher;
-    string? _current;
+    string? _current, _anchor;
+    int _total;
 
     /// <summary>(path, openInNewWindow)</summary>
     public event Action<string, bool>? OpenRequested;
     public event Action<string>? Message;
 
     public int ItemCount => _paths.Count;
+    internal int SelectedCount => _selected.Count;
+    internal bool IsSelected(string path) => _selected.Contains(path);
+    internal IReadOnlyList<string> Paths => _paths;
+
+    /// <summary>How a capture is removed: the Recycle Bin. (The self-test swaps this for a plain delete.)</summary>
+    internal static Action<string> Remover = path => Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
+        Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
 
     static T Freeze<T>(T f) where T : Freezable { f.Freeze(); return f; }
 
@@ -49,6 +59,8 @@ internal sealed class RecentStrip : Border
         BorderBrush = new SolidColorBrush(Color.FromRgb(0xD6, 0xD6, 0xD6));
         BorderThickness = new Thickness(0, 1, 0, 0);
         Height = 102;
+        Focusable = true;               // so Delete / Ctrl+A act on the gallery once you've clicked in it
+        FocusVisualStyle = null;
 
         var folderLink = new TextBlock
         {
@@ -138,8 +150,66 @@ internal sealed class RecentStrip : Border
         }
         if (files.Count == 0)
             _items.Children.Add(new TextBlock { Text = "Captures you take will appear here.", Foreground = Brushes.Gray, Margin = new Thickness(8, 0, 0, 0) });
-        _count.Text = files.Count == 0 ? "none yet" : files.Count == 1 ? "1 capture" : $"{files.Count} captures";
+        _total = files.Count;
+        _selected.RemoveWhere(p => !_paths.Contains(p, StringComparer.OrdinalIgnoreCase));
+        if (_anchor != null && !_paths.Contains(_anchor, StringComparer.OrdinalIgnoreCase)) _anchor = null;
         Highlight();
+    }
+
+    void UpdateCount()
+    {
+        string total = _total == 0 ? "none yet" : _total == 1 ? "1 capture" : $"{_total} captures";
+        _count.Text = _selected.Count > 1 ? $"{_selected.Count} selected" : total;
+    }
+
+    // ---------- selection & keyboard ----------
+
+    internal void SelectOnly(string path)
+    {
+        _selected.Clear();
+        _selected.Add(path);
+        _anchor = path;
+        Highlight();
+    }
+
+    internal void ToggleSelect(string path)
+    {
+        if (!_selected.Remove(path)) _selected.Add(path);
+        _anchor = path;
+        Highlight();
+    }
+
+    /// <summary>Shift+click: everything between the anchor (or the open capture) and this one.</summary>
+    internal void SelectRange(string path)
+    {
+        string? from = _anchor ?? _current;
+        int a = from == null ? -1 : _paths.FindIndex(p => string.Equals(p, from, StringComparison.OrdinalIgnoreCase));
+        int b = _paths.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        if (a < 0 || b < 0) { SelectOnly(path); return; }
+        _selected.Clear();
+        for (int i = Math.Min(a, b); i <= Math.Max(a, b); i++) _selected.Add(_paths[i]);
+        Highlight();
+    }
+
+    /// <summary>Keys the gallery owns while it has focus. True = handled.</summary>
+    public bool HandleKey(Key key, ModifierKeys mods)
+    {
+        switch (key)
+        {
+            case Key.Delete:
+                DeleteFiles(_selected.ToList());
+                return true;
+            case Key.A when mods == ModifierKeys.Control:
+                _selected.Clear();
+                foreach (var p in _paths) _selected.Add(p);
+                Highlight();
+                return true;
+            case Key.Escape when _selected.Count > 0:
+                _selected.Clear();
+                Highlight();
+                return true;
+        }
+        return false;
     }
 
     public void SetCurrent(string? path)
@@ -163,10 +233,13 @@ internal sealed class RecentStrip : Border
         {
             if (child.Tag is not string path || ((Panel)child).Children[0] is not Border frame) continue;
             bool current = string.Equals(path, _current, StringComparison.OrdinalIgnoreCase);
-            frame.BorderBrush = current ? Accent : Idle;
-            frame.BorderThickness = new Thickness(current ? 2.5 : 1);
+            bool selected = _selected.Contains(path);
+            ((Panel)child).Background = selected ? SelectedBack : Brushes.Transparent;
+            frame.BorderBrush = current || selected ? Accent : Idle;
+            frame.BorderThickness = new Thickness(current || selected ? 2.5 : 1);
             if (current) child.Dispatcher.BeginInvoke(() => child.BringIntoView(), DispatcherPriority.Loaded);
         }
+        UpdateCount();
     }
 
     // ---------- items ----------
@@ -193,7 +266,7 @@ internal sealed class RecentStrip : Border
         {
             Tag = path, Margin = new Thickness(4, 0, 4, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand,
             ToolTip = $"{f.Name}\n{f.LastWriteTime:g}   ·   {Math.Max(1, f.Length / 1024)} KB\n" +
-                      "Click: open  ·  Ctrl+click: new window  ·  Drag: drop into another app",
+                      "Click: open  ·  Ctrl/Shift+click: select several  ·  Delete: Recycle Bin  ·  Middle-click: new window  ·  Drag: drop into another app",
         };
         item.Children.Add(frame);
         item.Children.Add(new TextBlock
@@ -206,22 +279,39 @@ internal sealed class RecentStrip : Border
         item.MouseLeave += (_, _) => { if (frame.BorderBrush != Accent) frame.BorderBrush = Idle; };
 
         Point? down = null;
-        item.MouseLeftButtonDown += (_, e) => { down = e.GetPosition(item); item.CaptureMouse(); e.Handled = true; };
+        item.MouseLeftButtonDown += (_, e) =>
+        {
+            Focus(); // the gallery takes the keyboard, so Delete / Ctrl+A act on it
+            down = e.GetPosition(item); item.CaptureMouse(); e.Handled = true;
+        };
         item.MouseMove += (_, e) =>
         {
             if (down is not { } d || e.LeftButton != MouseButtonState.Pressed || (e.GetPosition(item) - d).Length < 6) return;
             down = null;
             item.ReleaseMouseCapture();
-            DragDrop.DoDragDrop(item, new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy);
+            // Dragging one of several selected captures takes all of them.
+            var files = _selected.Contains(path) && _selected.Count > 1 ? _paths.Where(_selected.Contains).ToArray() : new[] { path };
+            DragDrop.DoDragDrop(item, new DataObject(DataFormats.FileDrop, files), DragDropEffects.Copy);
         };
         item.MouseLeftButtonUp += (_, e) =>
         {
             if (down == null) return;
             down = null;
             item.ReleaseMouseCapture();
-            OpenRequested?.Invoke(path, Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+            e.Handled = true;
+            var mods = Keyboard.Modifiers;
+            if (mods.HasFlag(ModifierKeys.Shift)) SelectRange(path);
+            else if (mods.HasFlag(ModifierKeys.Control)) ToggleSelect(path);
+            else { SelectOnly(path); OpenRequested?.Invoke(path, false); }
+        };
+        item.MouseDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Middle) return;
+            OpenRequested?.Invoke(path, true);
             e.Handled = true;
         };
+        // Right-clicking a capture that isn't part of the selection selects just that one, so the menu acts on what you see.
+        item.PreviewMouseRightButtonDown += (_, _) => { Focus(); if (!_selected.Contains(path)) SelectOnly(path); };
         item.ContextMenu = MakeMenu(path);
 
         LoadThumbnail(f, img);
@@ -238,7 +328,7 @@ internal sealed class RecentStrip : Border
             menu.Items.Add(mi);
         }
         Add("Open", () => OpenRequested?.Invoke(path, false));
-        Add("Open in new window", () => OpenRequested?.Invoke(path, true));
+        Add("Open in new window  (middle-click)", () => OpenRequested?.Invoke(path, true));
         Add("Copy image", () =>
         {
             try { OutputService.CopyToClipboard(Imaging.LoadFile(path)); Message?.Invoke($"Copied {Path.GetFileName(path)}."); }
@@ -246,22 +336,35 @@ internal sealed class RecentStrip : Border
         });
         Add("Show in folder", () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }));
         menu.Items.Add(new Separator());
-        Add("Delete (to Recycle Bin)", () => Delete(path));
+        var delete = new MenuItem { Header = "Delete (to Recycle Bin)  (Del)" };
+        delete.Click += (_, _) => DeleteFiles(_selected.Contains(path) ? _selected.ToList() : new List<string> { path });
+        menu.Items.Add(delete);
+        menu.Opened += (_, _) => delete.Header = _selected.Contains(path) && _selected.Count > 1
+            ? $"Delete {_selected.Count} captures (to Recycle Bin)  (Del)" : "Delete (to Recycle Bin)  (Del)";
         return menu;
     }
 
-    void Delete(string path)
+    /// <summary>Moves the captures to the Recycle Bin (so it's undoable from there); no prompt.</summary>
+    void DeleteFiles(List<string> paths)
     {
-        var owner = Window.GetWindow(this);
-        if (MessageBox.Show(owner, $"Move {Path.GetFileName(path)} to the Recycle Bin?", "SnapTool",
-                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-        try
+        paths = paths.Where(p => _paths.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (paths.Count == 0) return;
+        int done = 0;
+        string? error = null;
+        foreach (var path in paths)
         {
-            Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
-                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-            Refresh();
+            try
+            {
+                Remover(path);
+                done++;
+                _selected.Remove(path);
+            }
+            catch (Exception ex) { error = ex.Message; }
         }
-        catch (Exception ex) { Message?.Invoke("Delete failed: " + ex.Message); }
+        _anchor = null;
+        Refresh();
+        string what = done == 1 ? Path.GetFileName(paths[0]) : $"{done} captures";
+        Message?.Invoke(error == null ? $"Moved {what} to the Recycle Bin." : $"Moved {what} to the Recycle Bin; some failed: {error}");
     }
 
     async void LoadThumbnail(FileInfo f, Image target)

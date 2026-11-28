@@ -117,7 +117,7 @@ public sealed class CaptureController
             string what = s.CopyToClipboard && _lastPath != null ? "Copied and saved" : s.CopyToClipboard ? "Copied" : _lastPath != null ? "Saved" : "Captured";
             string detail = $"{image.PixelWidth} × {image.PixelHeight}{(scrolled ? " (scrolling)" : "")}" +
                             (_lastPath != null ? $" → {Path.GetFileName(_lastPath)}" : "");
-            _tray.ShowBalloon($"{what} – click to edit", detail, OpenLast);
+            _tray.ShowBalloon(what, detail, OpenLast);
         }
     }
 

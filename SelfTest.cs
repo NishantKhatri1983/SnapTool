@@ -35,6 +35,8 @@ internal static class SelfTest
             TimeScreenGrab(log);
             await TestEditor(outDir, Check);
             await TestSettings(outDir, Check);
+            await TestToast(outDir, Check);
+            await TestGallerySelection(outDir, Check);
         }
         catch (Exception ex)
         {
@@ -446,6 +448,75 @@ internal static class SelfTest
         await Task.Delay(300);
         SaveVisual(win, Path.Combine(outDir, "settings_window.png"));
         win.Close(); // cancel: nothing is written
+    }
+
+    static async Task TestGallerySelection(string outDir, Action<bool, string> check)
+    {
+        // Works on a scratch folder, never the real captures; "delete" is a plain delete here, not the Recycle Bin.
+        string folder = Path.Combine(outDir, "gallery");
+        Directory.CreateDirectory(folder);
+        var oldFolder = App.Settings.SaveFolder;
+        var oldRemover = Editor.RecentStrip.Remover;
+        try
+        {
+            App.Settings.SaveFolder = folder;
+            for (int i = 1; i <= 6; i++)
+            {
+                var f = Path.Combine(folder, $"Snap_{i}.png");
+                OutputService.SaveImage(RenderDocument(60, 40), f, 90);
+                File.SetLastWriteTimeUtc(f, new DateTime(2026, 11, 1, 10, i, 0, DateTimeKind.Utc)); // 6 is newest
+            }
+            Editor.RecentStrip.Remover = File.Delete;
+            var strip = new Editor.RecentStrip();
+            var host = new Window { Content = strip, Width = 900, Height = 140, ShowActivated = false };
+            host.Show();
+            await Task.Delay(500);
+            var names = strip.Paths.Select(Path.GetFileName).ToList();
+            check(strip.ItemCount == 6 && names[0] == "Snap_6.png", $"scratch gallery lists 6 captures, newest first ({string.Join(",", names)})");
+
+            strip.SelectOnly(strip.Paths[1]);
+            strip.ToggleSelect(strip.Paths[3]);
+            check(strip.SelectedCount == 2 && strip.IsSelected(strip.Paths[1]) && strip.IsSelected(strip.Paths[3]), "Ctrl+click adds to the selection");
+            strip.SelectOnly(strip.Paths[1]);
+            strip.SelectRange(strip.Paths[4]);
+            check(strip.SelectedCount == 4, $"Shift+click selects the range ({strip.SelectedCount} of 4)");
+            check(strip.HandleKey(Key.A, ModifierKeys.Control) && strip.SelectedCount == 6, "Ctrl+A selects every capture");
+            check(strip.HandleKey(Key.Escape, ModifierKeys.None) && strip.SelectedCount == 0, "Esc clears the selection");
+
+            strip.SelectOnly(strip.Paths[0]);
+            strip.ToggleSelect(strip.Paths[2]);
+            strip.ToggleSelect(strip.Paths[5]);
+            var doomed = strip.Paths.Where(strip.IsSelected).ToList();
+            check(strip.HandleKey(Key.Delete, ModifierKeys.None), "Delete is handled by the gallery");
+            check(doomed.Count == 3 && doomed.All(p => !File.Exists(p)) && strip.ItemCount == 3 && strip.SelectedCount == 0,
+                $"Delete removes all 3 selected captures and leaves the other {strip.ItemCount} ({Directory.GetFiles(folder).Length} files)");
+            host.Close();
+        }
+        finally
+        {
+            Editor.RecentStrip.Remover = oldRemover;
+            App.Settings.SaveFolder = oldFolder;
+        }
+    }
+
+    static async Task TestToast(string outDir, Action<bool, string> check)
+    {
+        // Five quick captures: one toast that updates in place, not five queued ones.
+        for (int i = 1; i <= 5; i++)
+        {
+            ToastWindow.Notify("Copied and saved", $"1920 × 1080 → Snap_{i}.png", null);
+            await Task.Delay(120);
+        }
+        var toast = ToastWindow.Current!;
+        int toasts = Application.Current.Windows.OfType<ToastWindow>().Count(w => w.IsVisible);
+        check(toasts == 1 && toast.TitleText.Contains("×5"), $"five quick captures show one toast with a running count ({toasts} visible, \"{toast.TitleText}\")");
+        var area = SystemParameters.WorkArea;
+        check(toast.Left + toast.ActualWidth <= area.Right + 0.5 && toast.Top + toast.ActualHeight <= area.Bottom + 0.5,
+            "toast sits inside the work area, above the taskbar");
+        SaveVisual(toast, Path.Combine(outDir, "toast.png"));
+        await Task.Delay(2600);
+        check(!toast.IsVisible, "toast goes away on its own after a moment");
+        ToastWindow.CloseAll();
     }
 
     static void SaveVisual(Window win, string path)
