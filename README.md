@@ -1,7 +1,7 @@
 # SnapTool
 
 A small, lightweight screenshot and markup tool for Windows 11: region, window and full-screen capture, a manual
-scrolling capture that stitches long pages as you scroll, and a simple editor (arrows, shapes, text, callouts, blur, crop, resize, print).
+scrolling capture that stitches long pages as you scroll, screen recording to MP4 with the PC's sound and/or a microphone, and a simple editor (arrows, shapes, text, callouts, blur, crop, resize, print).
 C# / .NET 8 (WPF + a WinForms capture overlay), no third-party packages. It idles at about 100 MB committed memory and 0% CPU.
 
 ![Editor](docs/editor_window.png)
@@ -79,6 +79,24 @@ Press **Enter** or **End** (or click *Done*) when you have what you want, or **E
 - While the session runs, Enter, End and Esc go to SnapTool, not to the app you're scrolling.
 - The old automatic mode (SnapTool scrolls with the mouse wheel) is still available: Settings → Scrolling capture → *How it scrolls*.
 
+### Screen recording
+
+Press **Ctrl+Shift+R** (or *Record screen* in the tray menu), choose the area exactly like for a capture (drag, click a window, or **F** /
+**Enter** for the whole monitor). Recording starts at once: a red frame marks the area and a small bar below it shows the time with
+**Pause**, **Sound**, **Mic** and **Stop**. Press the hotkey again (or **Stop**) to finish. The video is saved as an **MP4**
+(H.264 video, AAC audio) in `Videos\SnapTool`, and the notification opens it in your default player.
+
+- **Sound**: the PC's sound (whatever plays through the speakers or headphones) and/or a **microphone**, including a USB or other
+  external one, chosen in Settings → Screen recording. When both are on they are mixed into one track; the *Sound* and *Mic*
+  buttons on the bar switch either off and on while recording. By default only the PC's sound is recorded.
+- The bar, the frame and notifications are never part of the video. The mouse pointer is (switch it off in Settings).
+- It records the screen area as it was when you picked it: if you move the window afterwards, the video keeps showing that area.
+- Uses Windows' own encoder (the graphics card's when available), so nothing extra is installed. The CPU cost grows with the
+  area: a small window is light, a whole high-resolution monitor at 30 frames per second takes most of one core. Pick 15 or 24
+  frames per second in Settings to lower it.
+- Protected video (some streaming services) records as black. Recording sound captures everything you hear, notification sounds too.
+- SnapTool won't install an update while a recording runs.
+
 After a capture the image is **copied to the clipboard** (as bitmap and PNG) and **saved** to
 `Pictures\SnapTool\Snap_<date>_<time>.png`. A notification appears, and clicking it opens the editor.
 You can also use the tray menu: *Open last capture in editor*, *Recent captures*, or *Open image in editor…*.
@@ -107,6 +125,7 @@ Tray menu → **Settings…** (or the gear button in the editor) opens the setti
 
 - **Hotkeys**: click a box and press the combination you want. It's checked for conflicts with other apps as you type, and your hotkeys are paused while the window is open. Backspace or *Clear* turns a hotkey off.
 - **After a capture**: copy, auto-save, open the editor, notification.
+- **Screen recording**: PC sound, microphone (and which one), frame rate, mouse pointer, recordings folder.
 - **Saving**: folder (Browse…), file name pattern with a live preview, PNG/JPG, JPG quality.
 - **Editor**: starting tool, what Ctrl+S does, unsaved-changes prompt, remembered tool styles, recent captures timeline.
 - **Capture screen**: magnifier, how much to dim, selection color. **Scrolling capture**: scroll to top first, maximum height, wait after each scroll.
@@ -119,7 +138,11 @@ Everything is stored in `%APPDATA%\SnapTool\settings.json`. The palette, tool sh
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `CaptureHotkey` / `ScrollCaptureHotkey` | `Ctrl+Shift+S` / `Ctrl+Shift+Alt+S` | Any `Ctrl/Shift/Alt/Win + key`, or `PrintScreen`. Empty disables it |
+| `CaptureHotkey` / `ScrollCaptureHotkey` / `RecordHotkey` | `Ctrl+Shift+S` / `Ctrl+Shift+Alt+S` / `Ctrl+Shift+R` | Any `Ctrl/Shift/Alt/Win + key`, or `PrintScreen`. Empty disables it |
+| `RecordFolder` | `%USERPROFILE%\Videos\SnapTool` | Where recordings (MP4) are saved |
+| `RecordSystemAudio`, `RecordMicrophone` | true, false | Record the PC's sound / a microphone (both are mixed) |
+| `RecordMicrophoneId` | empty | Windows id of the microphone; empty = the default one (pick it in Settings) |
+| `RecordFps`, `RecordShowCursor` | 30, true | Frames per second (5–60), pointer in the video |
 | `CopyToClipboard`, `AutoSave`, `OpenEditorAfterCapture`, `ShowNotification` | true, true, false, true | What happens after a capture |
 | `SaveFolder` | `%USERPROFILE%\Pictures\SnapTool` | Environment variables allowed |
 | `FileNameTemplate` | `Snap_{yyyy-MM-dd_HH-mm-ss}` | `{…}` = date format, `{n:000}` = running number |
@@ -157,6 +180,10 @@ and quit any other screenshot tool using that key (or change its hotkey) so the 
 | `Editor/RecentStrip.cs` | Recent captures timeline (folder watcher, thumbnails, drag-out) |
 | `Editor/EditorCanvas.cs` | Drawing surface: tools, selection, handles, text editing, crop, undo |
 | `Editor/Annotations.cs` | Arrow/line, box (rect, highlight, blur), text and callout objects |
+| `Recording/ScreenRecorder.cs` | Screen recording: video thread, shared clock, pause, finishing the MP4 |
+| `Recording/Mp4Writer.cs` | MP4 writing through Windows Media Foundation (H.264 + AAC) |
+| `Recording/AudioMixer.cs` | WASAPI capture of the PC's sound and a microphone, mixed on the recording clock |
+| `Recording/RecordController.cs`, `RecordPanelForm.cs` | Hotkey flow, the red frame and the Pause / Sound / Mic / Stop bar |
 | `Settings.cs` | `settings.json` model, defaults, live reload |
 | `SettingsWindow.*`, `HotkeyBox.cs` | Settings window and the press-to-record hotkey box |
 

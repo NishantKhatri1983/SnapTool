@@ -65,12 +65,62 @@ internal sealed class RegionGrabber : IDisposable
     /// <summary>Grabs into an existing buffer of Width * Height * 4 bytes, so repeated grabs allocate nothing.</summary>
     public void Grab(byte[] px)
     {
-        BitBlt(_memDc, 0, 0, _area.Width, _area.Height, _screenDc, _area.X, _area.Y, SRCCOPY);
-        GdiFlush();
+        Snap();
         Marshal.Copy(_bits, px, 0, _area.Width * _area.Height * 4);
         // GDI leaves the alpha byte at 0; make it opaque (a uint OR over the buffer is fast).
         var words = MemoryMarshal.Cast<byte, uint>(px.AsSpan());
         for (int i = 0; i < words.Length; i++) words[i] |= 0xFF000000;
+    }
+
+    /// <summary>Copies the screen area into the internal buffer (with the pointer, if asked). Follow with <see cref="CopyTo"/>.</summary>
+    public void Snap()
+    {
+        BitBlt(_memDc, 0, 0, _area.Width, _area.Height, _screenDc, _area.X, _area.Y, SRCCOPY);
+        if (ShowCursor) DrawCursor();
+        GdiFlush();
+    }
+
+    /// <summary>Copies the last <see cref="Snap"/> straight to unmanaged memory of Width * Height * 4 bytes (alpha left as is).</summary>
+    public unsafe void CopyTo(IntPtr dest)
+    {
+        long size = (long)_area.Width * _area.Height * 4;
+        Buffer.MemoryCopy((void*)_bits, (void*)dest, size, size);
+    }
+
+    // ---- mouse pointer (screen recording: BitBlt doesn't include it) ----
+
+    /// <summary>Paint the mouse pointer into each grab.</summary>
+    public bool ShowCursor { get; set; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ICONINFO { public bool fIcon; public int xHotspot, yHotspot; public IntPtr hbmMask, hbmColor; }
+
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO info);
+    [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr icon, out ICONINFO info);
+    [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr icon, int w, int h, int step, IntPtr brush, int flags);
+
+    IntPtr _cursorHandle;
+    int _hotX, _hotY;
+
+    void DrawCursor()
+    {
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref ci) || (ci.flags & 1) == 0 || ci.hCursor == IntPtr.Zero) return; // 1 = CURSOR_SHOWING
+        if (ci.hCursor != _cursorHandle)
+        {
+            _cursorHandle = ci.hCursor;
+            _hotX = _hotY = 0;
+            if (GetIconInfo(ci.hCursor, out var ii))
+            {
+                _hotX = ii.xHotspot; _hotY = ii.yHotspot;
+                if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+            }
+        }
+        DrawIconEx(_memDc, ci.x - _hotX - _area.X, ci.y - _hotY - _area.Y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 3); // DI_NORMAL
     }
 
     public void Dispose()

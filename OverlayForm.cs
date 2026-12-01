@@ -23,6 +23,7 @@ internal sealed class OverlayForm : WF.Form
     readonly AppSettings _settings;
     readonly SD.Color _accent;
     bool _scroll;
+    readonly bool _record; // choosing the area of a screen recording
 
     SD.Point _mouse;
     bool _down, _dragging;
@@ -35,12 +36,13 @@ internal sealed class OverlayForm : WF.Form
 
     public OverlayResult? Result { get; private set; }
 
-    public OverlayForm(SD.Bitmap shot, SD.Rectangle virtualScreen, List<WinInfo> windows, AppSettings settings, bool scroll)
+    public OverlayForm(SD.Bitmap shot, SD.Rectangle virtualScreen, List<WinInfo> windows, AppSettings settings, bool scroll, bool record = false)
     {
         _vs = virtualScreen;
         _windows = windows;
         _settings = settings;
-        _scroll = scroll;
+        _record = record;
+        _scroll = scroll && !record;
         _accent = ParseColor(settings.OverlayAccentColor, SD.Color.FromArgb(30, 136, 229));
 
         _img = shot.Clone(new SD.Rectangle(0, 0, shot.Width, shot.Height), PixelFormat.Format32bppPArgb);
@@ -144,7 +146,7 @@ internal sealed class OverlayForm : WF.Form
             case WF.Keys.Enter:
                 Finish(MonitorAt(_mouse), _mouse);
                 break;
-            case WF.Keys.S:
+            case WF.Keys.S when !_record:
                 _scroll = !_scroll;
                 Invalidate();
                 break;
@@ -238,7 +240,7 @@ internal sealed class OverlayForm : WF.Form
         return new SD.Size(s.Width, s.Height);
     }
 
-    string LabelText(SD.Rectangle sel) => $"{sel.Width} × {sel.Height}" + (_scroll ? "   ⇣ scroll" : "");
+    string LabelText(SD.Rectangle sel) => $"{sel.Width} × {sel.Height}" + (_scroll ? "   ⇣ scroll" : _record ? "   ● record" : "");
 
     SD.Rectangle LabelRect(SD.Rectangle sel)
     {
@@ -262,7 +264,9 @@ internal sealed class OverlayForm : WF.Form
         return new SD.Rectangle(x, y, size, size + info);
     }
 
-    string HintText => _scroll
+    string HintText => _record
+        ? "RECORD SCREEN   Drag: region   •   Click: window   •   F / Enter: full screen   •   Esc: cancel   (the hotkey stops the recording)"
+        : _scroll
         ? (string.Equals(_settings.ScrollMode, "Auto", StringComparison.OrdinalIgnoreCase)
             ? "SCROLLING CAPTURE   Click a window or drag a region – it will auto-scroll   •   S: normal capture   •   Esc: cancel"
             : "SCROLLING CAPTURE   Click a window or drag the area, then scroll it yourself and press Enter / End   •   S: normal   •   Esc: cancel")
@@ -307,7 +311,7 @@ internal sealed class OverlayForm : WF.Form
         }
 
         if (_settings.ShowMagnifier) DrawLoupe(g);
-        DrawLabel(g, HintRect(), HintText, _font ?? Font, _scroll ? SD.Color.FromArgb(235, 200, 90, 0) : SD.Color.FromArgb(225, 25, 25, 25));
+        DrawLabel(g, HintRect(), HintText, _font ?? Font, _record ? SD.Color.FromArgb(235, 190, 35, 35) : _scroll ? SD.Color.FromArgb(235, 200, 90, 0) : SD.Color.FromArgb(225, 25, 25, 25));
     }
 
     void DrawLabel(SD.Graphics g, SD.Rectangle r, string text, SD.Font font, SD.Color back)

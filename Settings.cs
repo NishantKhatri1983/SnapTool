@@ -36,6 +36,8 @@ public sealed class AppSettings
     // Hotkeys ("Ctrl+Shift+S", "PrintScreen", "Win+Shift+Q", ... ; empty = disabled)
     public string CaptureHotkey { get; set; } = "Ctrl+Shift+S";
     public string ScrollCaptureHotkey { get; set; } = "Ctrl+Shift+Alt+S";
+    /// <summary>Starts a screen recording (pick the area), and stops it again while recording.</summary>
+    public string RecordHotkey { get; set; } = "Ctrl+Shift+R";
 
     // What happens after a capture
     public bool CopyToClipboard { get; set; } = true;
@@ -61,6 +63,17 @@ public sealed class AppSettings
     /// <summary>Opening a capture from the timeline (click or PageUp/PageDown) also copies it to the clipboard.</summary>
     public bool CopyOnRecentSelect { get; set; } = true;
 
+    // Screen recording (MP4)
+    public string RecordFolder { get; set; } = "%USERPROFILE%\\Videos\\SnapTool";
+    /// <summary>Record the sound the PC is playing.</summary>
+    public bool RecordSystemAudio { get; set; } = true;
+    /// <summary>Record a microphone too (mixed with the PC's sound).</summary>
+    public bool RecordMicrophone { get; set; }
+    /// <summary>Windows id of the microphone to use; empty = the default one.</summary>
+    public string RecordMicrophoneId { get; set; } = "";
+    public int RecordFps { get; set; } = 30;
+    public bool RecordShowCursor { get; set; } = true;
+
     // Updates (settings.json is never touched by an update, so these survive it)
     /// <summary>Look for a newer release on GitHub at startup and then once a day.</summary>
     public bool CheckForUpdates { get; set; } = true;
@@ -85,7 +98,7 @@ public sealed class AppSettings
     // Notification-area icon: Capture | ScrollCapture | OpenEditor | None
     public string TrayClickAction { get; set; } = "Capture";
     public string TrayDoubleClickAction { get; set; } = "OpenEditor";
-    public static readonly string[] TrayActions = { "Capture", "ScrollCapture", "OpenEditor", "None" };
+    public static readonly string[] TrayActions = { "Capture", "ScrollCapture", "Record", "OpenEditor", "None" };
 
     public List<string> Palette { get; set; } = new()
     {
@@ -122,8 +135,14 @@ public sealed class AppSettings
         Environment.ExpandEnvironmentVariables(string.IsNullOrWhiteSpace(SaveFolder)
             ? "%USERPROFILE%\\Pictures\\SnapTool" : SaveFolder);
 
+    public string ResolvedRecordFolder =>
+        Environment.ExpandEnvironmentVariables(string.IsNullOrWhiteSpace(RecordFolder)
+            ? "%USERPROFILE%\\Videos\\SnapTool" : RecordFolder);
+
     public void Normalize()
     {
+        RecordFps = Math.Clamp(RecordFps, 5, 60);
+        RecordMicrophoneId ??= "";
         Palette ??= new();
         if (Palette.Count == 0) Palette = new AppSettings().Palette;
         ToolShortcuts ??= new AppSettings().ToolShortcuts;

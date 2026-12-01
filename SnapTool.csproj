@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -6,11 +6,12 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <RootNamespace>SnapTool</RootNamespace>
     <AssemblyName>SnapTool</AssemblyName>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <Product>SnapTool</Product>
     <Description>Lightweight screenshot and scrolling-capture tool</Description>
     <Copyright>Copyright (c) 2026 NishantKhatri1983</Copyright>

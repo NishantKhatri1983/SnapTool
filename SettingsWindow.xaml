@@ -74,6 +74,7 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <TextBlock Style="{StaticResource Label}" Text="Capture"/>
                         <StackPanel Grid.Column="1" Margin="0,4">
@@ -91,7 +92,15 @@
                             </StackPanel>
                             <TextBlock x:Name="ScrollStatus" Style="{StaticResource Hint}"/>
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+                        <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="Record screen"/>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,4">
+                            <StackPanel Orientation="Horizontal">
+                                <local:HotkeyBox x:Name="RecordKey"/>
+                                <Button x:Name="RecordClear" Content="Clear" Margin="8,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock x:Name="RecordStatus" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Row="3" Grid.ColumnSpan="2">
                             <TextBlock Style="{StaticResource Hint}"
                                        Text="Click a box and press the keys you want, e.g. Ctrl+Shift+S, Win+Shift+X, F8 or PrintScreen. Backspace clears it. Your hotkeys are paused while this window is open."/>
                             <TextBlock x:Name="PrintScreenHint" Style="{StaticResource Hint}" Visibility="Collapsed" Foreground="#FFB25E00">
@@ -217,6 +226,33 @@
                             <TextBlock x:Name="SettleValue" VerticalAlignment="Center" Margin="10,0,0,0"/>
                         </StackPanel>
                         <TextBlock Style="{StaticResource Hint}" Text="Increase the wait if pages load slowly and the stitched image has gaps or repeats."/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Recording -->
+                <TextBlock Style="{StaticResource Section}" Text="Screen recording"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,4"
+                                   Text="Press the Record hotkey, choose the area like for a capture, and press the hotkey again (or Stop on the small bar) to finish. The video is saved as an MP4."/>
+                        <CheckBox x:Name="RecSoundBox" Content="Record the sound the PC is playing (speakers / headphones)"/>
+                        <CheckBox x:Name="RecMicBox" Content="Record a microphone too (mixed with the PC's sound)"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4">
+                            <TextBlock Style="{StaticResource Label}" Text="Microphone" Width="156"/>
+                            <ComboBox x:Name="RecMicDeviceBox" MinWidth="300"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,4">
+                            <TextBlock Style="{StaticResource Label}" Text="Frame rate" Width="156"/>
+                            <ComboBox x:Name="RecFpsBox"/>
+                        </StackPanel>
+                        <CheckBox x:Name="RecCursorBox" Content="Show the mouse pointer in the video"/>
+                        <DockPanel Margin="0,6,0,0">
+                            <TextBlock Style="{StaticResource Label}" Text="Recordings folder" Width="156" DockPanel.Dock="Left"/>
+                            <Button x:Name="RecBrowseButton" DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0"/>
+                            <TextBox x:Name="RecFolderBox" Padding="6,4" VerticalContentAlignment="Center"/>
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Hint}"
+                                   Text="Recording sound captures everything you hear, including notification sounds. Protected video (some streaming services) records as black."/>
                     </StackPanel>
                 </Border>
 

@@ -80,6 +80,9 @@ internal sealed class ToastWindow : Window
         t.Present(title, detail, onClick);
     }
 
+    /// <summary>While a screen recording runs, toasts are kept out of the video (excluded from capture).</summary>
+    public static bool HideFromCapture { get; set; }
+
     internal static ToastWindow? Current => _instance;
     internal string TitleText => _title.Text;
 
@@ -115,6 +118,8 @@ internal sealed class ToastWindow : Window
         _timer.Stop();
         _timer.Interval = Life;
         _timer.Start();
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero) Native.SetWindowDisplayAffinity(handle, HideFromCapture ? Native.WDA_EXCLUDEFROMCAPTURE : 0);
     }
 
     void Place()

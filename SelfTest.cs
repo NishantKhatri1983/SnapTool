@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SnapTool.Editor;
+using SnapTool.Recording;
 
 namespace SnapTool;
 
@@ -36,6 +37,7 @@ internal static class SelfTest
             await TestEditor(outDir, Check);
             await TestSettings(outDir, Check);
             await TestToast(outDir, Check);
+            await TestRecording(outDir, Check, log);
             await TestGallerySelection(outDir, Check);
             await TestUpdates(outDir, Check);
         }
@@ -586,6 +588,136 @@ internal static class SelfTest
         await Task.Delay(2600);
         check(!toast.IsVisible, "toast goes away on its own after a moment");
         ToastWindow.CloseAll();
+    }
+
+    static async Task TestRecording(string outDir, Action<bool, string> check, List<string> log)
+    {
+        var mics = AudioDevices.Microphones();
+        log.Add($"INFO  {mics.Count} microphone(s): " + string.Join(", ", mics.Select(m => m.Name)));
+
+        // 1. Video only, odd-sized area (rounded down to even), two seconds.
+        string video = Path.Combine(outDir, "record_video_only.mp4");
+        var rec = new ScreenRecorder(new System.Drawing.Rectangle(0, 0, 321, 241), video,
+            new RecordOptions { SystemAudio = false, Microphone = false, Fps = 30 });
+        check(rec.Width == 320 && rec.Height == 240, $"recording area is rounded to even sizes ({rec.Width}×{rec.Height})");
+        rec.Start();
+        await Task.Delay(1000);
+        rec.Pause();
+        await Task.Delay(500);
+        rec.Resume();
+        await Task.Delay(1000);
+        var r = await rec.StopAsync();
+        rec.Dispose();
+        check(File.Exists(video) && r.Bytes > 2000 && HasMp4Header(video), $"video-only recording is an MP4 file ({r.Bytes} bytes)");
+        check(r.Frames >= 30 && r.Frames <= 80, $"video-only recording has about 2 s of frames at 30 fps ({r.Frames} frames, pause excluded)");
+        check(r.Duration.TotalSeconds is > 1.7 and < 2.4, $"a pause isn't part of the recording's length ({r.Duration.TotalSeconds:0.00} s)");
+
+        // 2. With the PC's sound (loopback). A short system sound plays so the stream has something to carry.
+        string withSound = Path.Combine(outDir, "record_with_sound.mp4");
+        var rec2 = new ScreenRecorder(new System.Drawing.Rectangle(0, 0, 400, 300), withSound,
+            new RecordOptions { SystemAudio = true, Microphone = false, Fps = 30 });
+        var warnings = new List<string>();
+        rec2.Warning += warnings.Add;
+        rec2.Start();
+        check(rec2.HasSystemAudio, "system sound can be opened for recording" + (warnings.Count > 0 ? ": " + string.Join(" ", warnings) : ""));
+        await Task.Delay(300);
+        using var tone = new MemoryStream(ToneWav(440, 1.2));
+        using var player = new System.Media.SoundPlayer(tone);
+        player.Play(); // loopback must pick this up
+        await Task.Delay(2200);
+        var r2 = await rec2.StopAsync();
+        int peak = rec2.AudioPeak;
+        rec2.Dispose();
+        player.Stop();
+        check(peak > 1000, $"the sound the PC plays ends up in the recording (peak {peak} of 32767)");
+        check(File.Exists(withSound) && r2.Bytes > 2000 && HasMp4Header(withSound), $"recording with sound is an MP4 file ({r2.Bytes} bytes)");
+        check(r2.Problem == null, "recording with sound finished without problems" + (r2.Problem != null ? ": " + r2.Problem : ""));
+
+        // Full-screen speed: how many frames a whole monitor really gets (reported, and it must at least manage 15 fps).
+        var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        string full = Path.Combine(outDir, "record_fullscreen.mp4");
+        var rec4 = new ScreenRecorder(screen, full, new RecordOptions { SystemAudio = false, Microphone = false, Fps = 30 });
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        var cpu0 = proc.TotalProcessorTime;
+        rec4.Start();
+        await Task.Delay(4000);
+        var r4 = await rec4.StopAsync();
+        rec4.Dispose();
+        proc.Refresh();
+        double cpuSeconds = (proc.TotalProcessorTime - cpu0).TotalSeconds;
+        log.Add($"INFO  full-screen {rec4.Width}×{rec4.Height}: {r4.Frames / r4.Duration.TotalSeconds:0.0} fps, {r4.Bytes / 1024} KB, " +
+                $"{cpuSeconds / 4 * 100:0}% of one core");
+        check(r4.Frames / r4.Duration.TotalSeconds >= 15, $"a full monitor records at 15 fps or better ({r4.Frames / r4.Duration.TotalSeconds:0.0} fps)");
+
+        // The small control bar: draw it to an image to look at, and make sure it sits on screen.
+        using (var bar = new RecordPanelForm(new System.Drawing.Rectangle(200, 200, 640, 360), true, true))
+        {
+            bar.Show();
+            bar.SetState(TimeSpan.FromSeconds(75), false, false, true);
+            using var bmp = new System.Drawing.Bitmap(bar.Width, bar.Height);
+            bar.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, bar.Width, bar.Height));
+            bmp.Save(Path.Combine(outDir, "record_bar.png"));
+            var work = System.Windows.Forms.Screen.FromRectangle(bar.Bounds).WorkingArea;
+            check(work.Contains(bar.Bounds) && bar.Top >= 560, $"the recording bar sits fully on screen just below the area ({bar.Bounds})");
+            bar.Close();
+        }
+
+        // The whole flow after the area is chosen: frame, bar, recording, stop, saved file. The bar sits inside the area here
+        // (a full monitor) and must not show up in the video.
+        {
+            var saved = App.Settings.RecordFolder;
+            App.Settings.RecordFolder = Path.Combine(outDir, "flow");
+            App.Settings.RecordSystemAudio = false;
+            using var tray = new TrayService();
+            var ctl = new RecordController(tray);
+            await ctl.BeginAsync(screen);
+            check(ctl.IsRecording, "the recording flow starts (frame and bar shown)");
+            await Task.Delay(2500);
+            await ctl.StopAsync();
+            App.Settings.RecordFolder = saved;
+            var fr = ctl.LastResult;
+            check(fr != null && File.Exists(fr.Path) && fr.Bytes > 5000 && fr.Problem == null && !ctl.IsRecording,
+                $"the recording flow saves an MP4 ({fr?.Frames} frames, {fr?.Bytes} bytes)");
+            if (fr != null) log.Add("INFO  flow recording: " + fr.Path);
+            ToastWindow.CloseAll();
+        }
+
+        // 3. Microphone: only reported, since it depends on a microphone being connected and allowed.
+        if (mics.Count > 0)
+        {
+            string withMic = Path.Combine(outDir, "record_with_mic.mp4");
+            var rec3 = new ScreenRecorder(new System.Drawing.Rectangle(0, 0, 400, 300), withMic,
+                new RecordOptions { SystemAudio = true, Microphone = true, Fps = 30 });
+            var w3 = new List<string>();
+            rec3.Warning += w3.Add;
+            rec3.Start();
+            await Task.Delay(1500);
+            var r3 = await rec3.StopAsync();
+            rec3.Dispose();
+            log.Add($"INFO  microphone recording: mic opened {rec3.HasMicrophone}, {r3.Bytes} bytes, notes: {string.Join(" ", w3)}");
+        }
+    }
+
+    /// <summary>A mono 16-bit WAV with a sine tone.</summary>
+    static byte[] ToneWav(double hz, double seconds)
+    {
+        const int rate = 22050;
+        int n = (int)(rate * seconds);
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write("RIFF".ToCharArray()); w.Write(36 + n * 2); w.Write("WAVEfmt ".ToCharArray());
+        w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
+        w.Write("data".ToCharArray()); w.Write(n * 2);
+        for (int i = 0; i < n; i++) w.Write((short)(Math.Sin(2 * Math.PI * hz * i / rate) * 16000));
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    static bool HasMp4Header(string path)
+    {
+        using var f = File.OpenRead(path);
+        var head = new byte[12];
+        return f.Read(head, 0, 12) == 12 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p';
     }
 
     static void SaveVisual(Window win, string path)

@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using SnapTool.Editor;
+using SnapTool.Recording;
 
 namespace SnapTool;
 
@@ -22,6 +23,7 @@ public partial class App : Application
     TrayService? _tray;
     HotkeyService? _hotkeys;
     CaptureController? _capture;
+    RecordController? _record;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -69,6 +71,9 @@ public partial class App : Application
         _capture = new CaptureController(_tray);
         _tray.CaptureRequested += () => _capture.Start(false, 250);
         _tray.ScrollCaptureRequested += () => _capture.Start(true, 250);
+        _record = new RecordController(_tray);
+        _tray.IsRecording = () => _record.IsRecording;
+        _tray.RecordRequested += () => _record.Toggle(250);
         _tray.OpenLastRequested += () => _capture.OpenLast();
         _tray.OpenPathRequested += path => EditorWindow.OpenFile(path)?.Show();
         _tray.OpenFileRequested += OpenFileDialog;
@@ -172,6 +177,7 @@ public partial class App : Application
 
     bool IsBusy() =>
         _capture?.IsBusy == true
+        || _record?.IsRecording == true
         || Windows.OfType<Window>().Any(w => w.IsVisible && w is not ToastWindow)
         || UpdateService.OtherInstancesRunning();
 
@@ -268,6 +274,8 @@ public partial class App : Application
             !_hotkeys.Register(Settings.CaptureHotkey, () => _capture!.Start(false), out var e1)) errors.Add(e1);
         if (!string.IsNullOrWhiteSpace(Settings.ScrollCaptureHotkey) &&
             !_hotkeys.Register(Settings.ScrollCaptureHotkey, () => _capture!.Start(true), out var e2)) errors.Add(e2);
+        if (!string.IsNullOrWhiteSpace(Settings.RecordHotkey) &&
+            !_hotkeys.Register(Settings.RecordHotkey, () => _record!.Toggle(), out var e3)) errors.Add(e3);
         return errors;
     }
 
@@ -283,6 +291,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _record?.StopAndWait(); // finish the MP4 of a recording that's still running
         _hotkeys?.Dispose();
         _tray?.Dispose();
         if (_ownsMutex) _mutex?.ReleaseMutex();

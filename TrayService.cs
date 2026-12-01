@@ -49,10 +49,13 @@ public static class AutoStart
 public sealed class TrayService : IDisposable
 {
     readonly WF.NotifyIcon _icon;
-    readonly WF.ToolStripMenuItem _captureItem, _scrollItem, _recentItem, _startupItem;
+    readonly WF.ToolStripMenuItem _captureItem, _scrollItem, _recordItem, _recentItem, _startupItem;
     Action? _balloonAction;
 
-    public event Action? CaptureRequested, ScrollCaptureRequested, OpenLastRequested, OpenFileRequested, ExitRequested, CheckUpdatesRequested;
+    /// <summary>Set by the recorder so the menu can say "Stop recording".</summary>
+    public Func<bool>? IsRecording { get; set; }
+
+    public event Action? CaptureRequested, ScrollCaptureRequested, RecordRequested, OpenLastRequested, OpenFileRequested, ExitRequested, CheckUpdatesRequested;
     public event Action<string>? OpenPathRequested;
 
     public TrayService()
@@ -60,10 +63,12 @@ public sealed class TrayService : IDisposable
         var menu = new WF.ContextMenuStrip();
         _captureItem = new WF.ToolStripMenuItem("Capture", null, (_, _) => CaptureRequested?.Invoke()) { Font = new System.Drawing.Font(menu.Font, System.Drawing.FontStyle.Bold) };
         _scrollItem = new WF.ToolStripMenuItem("Scrolling capture", null, (_, _) => ScrollCaptureRequested?.Invoke());
+        _recordItem = new WF.ToolStripMenuItem("Record screen", null, (_, _) => RecordRequested?.Invoke());
         _recentItem = new WF.ToolStripMenuItem("Recent captures");
         _startupItem = new WF.ToolStripMenuItem("Start with Windows", null, (_, _) => AutoStart.Enabled = !AutoStart.Enabled);
         menu.Items.Add(_captureItem);
         menu.Items.Add(_scrollItem);
+        menu.Items.Add(_recordItem);
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add("Open last capture in editor", null, (_, _) => OpenLastRequested?.Invoke());
         menu.Items.Add(_recentItem);
@@ -113,6 +118,7 @@ public sealed class TrayService : IDisposable
         {
             case "Capture": CaptureRequested?.Invoke(); break;
             case "ScrollCapture": ScrollCaptureRequested?.Invoke(); break;
+            case "Record": RecordRequested?.Invoke(); break;
             case "OpenEditor": OpenLastRequested?.Invoke(); break;
         }
     }
@@ -122,6 +128,8 @@ public sealed class TrayService : IDisposable
         var s = App.Settings;
         _captureItem.ShortcutKeyDisplayString = s.CaptureHotkey;
         _scrollItem.ShortcutKeyDisplayString = s.ScrollCaptureHotkey;
+        _recordItem.ShortcutKeyDisplayString = s.RecordHotkey;
+        _recordItem.Text = IsRecording?.Invoke() == true ? "Stop recording" : "Record screen";
         _startupItem.Checked = AutoStart.Enabled;
 
         _recentItem.DropDownItems.Clear();
