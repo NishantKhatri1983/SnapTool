@@ -18,6 +18,9 @@ public sealed class CaptureController
 
     public CaptureController(TrayService tray) => _tray = tray;
 
+    /// <summary>True while the capture overlay is up or a capture is being delivered.</summary>
+    public bool IsBusy => _busy;
+
     public async void Start(bool scrollMode, int delayMs = 0)
     {
         if (_busy) return;

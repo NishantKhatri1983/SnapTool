@@ -237,6 +237,20 @@
                         <TextBlock x:Name="SettingsPath" Style="{StaticResource Hint}"/>
                     </StackPanel>
                 </Border>
+
+                <!-- Updates -->
+                <TextBlock Style="{StaticResource Section}" Text="Updates"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <CheckBox x:Name="UpdateCheckBox" Content="Look for a new version on GitHub at start-up and once a day"/>
+                        <CheckBox x:Name="UpdateAutoBox" Content="Install new versions automatically (waits until the editor and capture are closed)"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
+                            <Button x:Name="UpdateNowButton" Content="Check now"/>
+                            <TextBlock x:Name="UpdateStatus" Style="{StaticResource Label}" Margin="12,0,0,0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="UpdateHint" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

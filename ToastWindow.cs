@@ -17,7 +17,7 @@ namespace SnapTool;
 /// </summary>
 internal sealed class ToastWindow : Window
 {
-    const double Margin = 14;
+    const double EdgeGap = 14;
     static readonly TimeSpan Life = TimeSpan.FromMilliseconds(1800);
     static readonly TimeSpan HoverLife = TimeSpan.FromMilliseconds(1200);
 
@@ -123,8 +123,8 @@ internal sealed class ToastWindow : Window
         double w = ActualWidth > 0 ? ActualWidth : Width, h = ActualHeight > 0 ? ActualHeight : Height;
         if (double.IsNaN(w)) w = 260;
         if (double.IsNaN(h)) h = 56;
-        Left = area.Right - w - Margin;
-        Top = area.Bottom - h - Margin;
+        Left = area.Right - w - EdgeGap;
+        Top = area.Bottom - h - EdgeGap;
     }
 
     void Dismiss()

@@ -10,8 +10,18 @@ C# / .NET 8 (WPF + a WinForms capture overlay), no third-party packages. It idle
 
 Get the latest version from the [Releases page](https://github.com/NishantKhatri1983/SnapTool/releases/latest):
 
-- **SnapTool-Setup-x.y.z.exe**: normal installer. No admin rights needed; adds a Start menu entry, an uninstaller and (optionally) start with Windows.
+- **SnapTool-Setup-x.y.z.exe**: normal installer. Installs just for you (no admin rights needed); adds a Start menu entry, an uninstaller and (optionally) start with Windows.
 - **SnapTool.exe**: portable, just run it.
+
+### Updates
+
+A copy installed with the installer keeps itself up to date. About 45 seconds after start, and then once a day, SnapTool looks for
+a newer release here on GitHub. If it finds one it downloads the installer, checks it against the checksum GitHub publishes for
+it, and installs it silently once no editor or capture is open, then restarts. Your settings (`%APPDATA%\SnapTool\settings.json`),
+hotkeys and captures are never touched. **Check for updates…** in the tray menu, and the **Updates** section in Settings,
+check on demand and let you turn the automatic check or the automatic install off. The portable exe only gets a notification that
+opens the download page. Releases from before 1.3.0 could be installed for all users; uninstall that copy once (Windows Settings → Apps)
+before running a newer setup, your settings stay.
 
 > **Requires the Microsoft .NET Desktop Runtime 10 (x64)**, installed separately:
 > [download it from Microsoft](https://dotnet.microsoft.com/download/dotnet/10.0) (choose *.NET Desktop Runtime* → Windows *x64*).

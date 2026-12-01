@@ -27,6 +27,23 @@ public static class AutoStart
             else key.DeleteValue("SnapTool", false);
         }
     }
+
+    /// <summary>
+    /// After the program has moved (e.g. an all-users install replaced by a per-user one), the sign-in entry would point at a
+    /// file that no longer exists. Re-point it at this copy, but only then, so a portable copy never steals it.
+    /// </summary>
+    public static void RepairIfMoved()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, true);
+            if (key?.GetValue("SnapTool") is not string value || Environment.ProcessPath is not { } exe) return;
+            string target = value.Trim().Trim('"');
+            if (!File.Exists(target) && !string.Equals(target, exe, StringComparison.OrdinalIgnoreCase))
+                key.SetValue("SnapTool", $"\"{exe}\"");
+        }
+        catch { /* registry unavailable: leave it */ }
+    }
 }
 
 public sealed class TrayService : IDisposable
@@ -35,7 +52,7 @@ public sealed class TrayService : IDisposable
     readonly WF.ToolStripMenuItem _captureItem, _scrollItem, _recentItem, _startupItem;
     Action? _balloonAction;
 
-    public event Action? CaptureRequested, ScrollCaptureRequested, OpenLastRequested, OpenFileRequested, ExitRequested;
+    public event Action? CaptureRequested, ScrollCaptureRequested, OpenLastRequested, OpenFileRequested, ExitRequested, CheckUpdatesRequested;
     public event Action<string>? OpenPathRequested;
 
     public TrayService()
@@ -56,6 +73,7 @@ public sealed class TrayService : IDisposable
         menu.Items.Add("Settings…", null, (_, _) => SettingsWindow.ShowSingle());
         menu.Items.Add("Edit settings.json (advanced)…", null, (_, _) => OpenSettingsFile());
         menu.Items.Add(_startupItem);
+        menu.Items.Add($"Check for updates…  (v{UpdateService.Current})", null, (_, _) => CheckUpdatesRequested?.Invoke());
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add("Exit SnapTool", null, (_, _) => ExitRequested?.Invoke());
         menu.Opening += (_, _) => RefreshMenu();

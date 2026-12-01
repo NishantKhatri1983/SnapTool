@@ -1,5 +1,5 @@
 ; Inno Setup script for SnapTool. Build with installer\build.ps1 (it publishes the exe first).
-; Installs per user by default (no admin rights needed); an administrator can choose "all users" instead.
+; Always installs per user (no admin rights needed), so SnapTool can update itself silently without a UAC prompt.
 
 #ifndef AppVersion
   #define AppVersion "1.0.0"
@@ -26,7 +26,6 @@ AppUpdatesURL={#AppUrl}/releases
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -34,8 +33,8 @@ LicenseFile=..\LICENSE
 SetupIconFile=..\snaptool.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
-; Ask to close a running SnapTool (its single-instance lock) before installing or uninstalling.
-AppMutex=Local\SnapTool.SingleInstance
+; A running SnapTool is closed through Windows' Restart Manager. (No AppMutex: it would stop a silent install with a dialog
+; while SnapTool, updating itself, is still shutting down. InitializeSetup below waits for that instead.)
 CloseApplications=yes
 OutputDir=..\bin\installer
 OutputBaseFilename=SnapTool-Setup-{#AppVersion}
@@ -64,6 +63,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start SnapTool now"; Flags: nowait postinstall skipifsilent
+; Silent installs (SnapTool updating itself) restart the program, telling it to say so.
+Filename: "{app}\{#AppExe}"; Parameters: "--quiet --updated"; Flags: nowait; Check: WizardSilent
 
 [Code]
 // SnapTool targets .NET 8 and rolls forward to newer versions, so any .NET Desktop Runtime (x64) from 8 up works.
@@ -90,9 +91,30 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  ErrorCode: Integer;
+  ErrorCode, Waited: Integer;
 begin
   Result := True;
+  // SnapTool updating itself starts this setup and then exits; give it a moment to let go of its single-instance lock.
+  if WizardSilent then
+  begin
+    Waited := 0;
+    while CheckForMutexes('Local\SnapTool.SingleInstance') and (Waited < 30000) do
+    begin
+      Sleep(250);
+      Waited := Waited + 250;
+    end;
+  end;
+  // Versions before 1.3.0 could be installed for all users (Program Files). Two copies would fight over the same settings
+  // and shortcuts, so ask for the old one to be removed first (Settings > Apps > SnapTool > Uninstall; settings are kept).
+  if not WizardSilent and RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{2E22694F-9E4F-40B0-A149-FA06DEB70AF6}_is1') then
+    if MsgBox('An older all-users copy of SnapTool is installed on this PC.' + #13#10#13#10 +
+              'SnapTool now installs just for you, which lets it update itself without administrator prompts. ' +
+              'Please uninstall the old copy first (Windows Settings > Apps > SnapTool; your settings and captures are kept), then run this setup again.' + #13#10#13#10 +
+              'Continue anyway?', mbConfirmation, MB_YESNO) = IDNO then
+    begin
+      Result := False;
+      Exit;
+    end;
   if HasDesktopRuntime(ExpandConstant('{commonpf64}')) then Exit;
   if MsgBox('SnapTool needs the Microsoft .NET Desktop Runtime 10 (x64), which isn''t installed on this PC.' + #13#10#13#10 +
             'Open the download page now? On that page, choose ".NET Desktop Runtime" > Windows "x64" and install it. ' +

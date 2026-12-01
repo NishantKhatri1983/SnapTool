@@ -90,6 +90,11 @@ public partial class SettingsWindow : Window
 
         Fill(App.Settings, AutoStart.Enabled);
         SettingsPath.Text = $"Settings are stored in {App.Store.FilePath}";
+        UpdateHint.Text = $"This is SnapTool {UpdateService.Current}. " + (UpdateService.IsPerUserInstall()
+            ? "An update replaces the program only: your settings, hotkeys and captures stay exactly as they are."
+            : "This copy wasn't installed by the SnapTool installer, so updates open the download page instead of installing.");
+        UpdateCheckBox.Click += (_, _) => UpdateAutoBox.IsEnabled = UpdateCheckBox.IsChecked == true;
+        UpdateNowButton.Click += (_, _) => App.Instance.CheckForUpdatesInteractive(text => UpdateStatus.Text = text);
 
         // Pause our own hotkeys so pressing the current one records it instead of starting a capture.
         App.Instance.SuspendHotkeys();
@@ -141,6 +146,9 @@ public partial class SettingsWindow : Window
         SettleSlider.Value = Math.Clamp(s.ScrollSettleMs, 60, 1000);
 
         StartupBox.IsChecked = startup;
+        UpdateCheckBox.IsChecked = s.CheckForUpdates;
+        UpdateAutoBox.IsChecked = s.InstallUpdatesAutomatically;
+        UpdateAutoBox.IsEnabled = s.CheckForUpdates;
         SelectTag(TrayClickBox, s.TrayClickAction);
         SelectTag(TrayDoubleClickBox, s.TrayDoubleClickAction);
         _loading = false;
@@ -193,6 +201,8 @@ public partial class SettingsWindow : Window
         s.ScrollToTopFirst = ScrollTopBox.IsChecked == true;
         s.ScrollMaxHeight = SelectedTag(MaxHeightBox) is int h ? h : 20000;
         s.ScrollSettleMs = (int)SettleSlider.Value;
+        s.CheckForUpdates = UpdateCheckBox.IsChecked == true;
+        s.InstallUpdatesAutomatically = UpdateAutoBox.IsChecked == true;
         s.TrayClickAction = SelectedTag(TrayClickBox) as string ?? "Capture";
         s.TrayDoubleClickAction = SelectedTag(TrayDoubleClickBox) as string ?? "OpenEditor";
         s.Normalize();

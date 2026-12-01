@@ -61,6 +61,14 @@ public sealed class AppSettings
     /// <summary>Opening a capture from the timeline (click or PageUp/PageDown) also copies it to the clipboard.</summary>
     public bool CopyOnRecentSelect { get; set; } = true;
 
+    // Updates (settings.json is never touched by an update, so these survive it)
+    /// <summary>Look for a newer release on GitHub at startup and then once a day.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>Install a newer release by itself (when no editor or capture is open), keeping all settings.</summary>
+    public bool InstallUpdatesAutomatically { get; set; } = true;
+    /// <summary>Where releases are looked up. https (or http to this PC, for testing) only.</summary>
+    public string UpdateFeedUrl { get; set; } = UpdateService.DefaultFeed;
+
     // Capture overlay
     public bool ShowMagnifier { get; set; } = true;
     public string OverlayAccentColor { get; set; } = "#FF1E88E5";
@@ -120,6 +128,7 @@ public sealed class AppSettings
         if (Palette.Count == 0) Palette = new AppSettings().Palette;
         ToolShortcuts ??= new AppSettings().ToolShortcuts;
         ToolDefaults ??= BuiltInStyles();
+        if (string.IsNullOrWhiteSpace(UpdateFeedUrl)) UpdateFeedUrl = UpdateService.DefaultFeed;
         JpegQuality = Math.Clamp(JpegQuality, 10, 100);
         OverlayDimPercent = Math.Clamp(OverlayDimPercent, 0, 90);
         ScrollMaxFrames = Math.Clamp(ScrollMaxFrames, 2, 500);

@@ -37,6 +37,7 @@ internal static class SelfTest
             await TestSettings(outDir, Check);
             await TestToast(outDir, Check);
             await TestGallerySelection(outDir, Check);
+            await TestUpdates(outDir, Check);
         }
         catch (Exception ex)
         {
@@ -496,6 +497,74 @@ internal static class SelfTest
         {
             Editor.RecentStrip.Remover = oldRemover;
             App.Settings.SaveFolder = oldFolder;
+        }
+    }
+
+    static async Task TestUpdates(string outDir, Action<bool, string> check)
+    {
+        var V = new Version(1, 2, 2);
+        check(UpdateService.ParseVersion("v1.10.3") == new Version(1, 10, 3) && UpdateService.ParseVersion("1.2.3+abc") == new Version(1, 2, 3)
+              && UpdateService.ParseVersion("1.2.3-beta") == new Version(1, 2, 3) && UpdateService.ParseVersion("nope") == null,
+            "release tags parse to versions (v1.10.3, 1.2.3+hash, 1.2.3-beta)");
+        check(new Version(1, 10, 0) > new Version(1, 9, 9), "1.10.0 counts as newer than 1.9.9");
+
+        string Feed(string tag, string url, bool pre = false, string name = "SnapTool-Setup-1.3.0.exe", string digest = "sha256:ABCD") =>
+            "{\"tag_name\":\"" + tag + "\",\"html_url\":\"https://github.com/x\",\"prerelease\":" + (pre ? "true" : "false") +
+            ",\"assets\":[{\"name\":\"SnapTool.exe\",\"browser_download_url\":\"https://github.com/NishantKhatri1983/SnapTool/releases/download/" + tag + "/SnapTool.exe\"},"
+            + "{\"name\":\"" + name + "\",\"browser_download_url\":\"" + url + "\",\"digest\":\"" + digest + "\"}]}";
+        const string Good = "https://github.com/NishantKhatri1983/SnapTool/releases/download/v1.3.0/SnapTool-Setup-1.3.0.exe";
+        var info = UpdateService.ParseFeed(Feed("v1.3.0", Good), V, UpdateService.DefaultFeed);
+        check(info != null && info.Version == new Version(1, 3, 0) && info.InstallerName == "SnapTool-Setup-1.3.0.exe" && info.Sha256 == "abcd",
+            "a newer release is found, with its installer and checksum");
+        check(UpdateService.ParseFeed(Feed("v1.2.2", Good), V, UpdateService.DefaultFeed) == null, "the same version is not an update");
+        check(UpdateService.ParseFeed(Feed("v1.1.0", Good), V, UpdateService.DefaultFeed) == null, "an older release is not an update");
+        check(UpdateService.ParseFeed(Feed("v1.3.0", Good, pre: true), V, UpdateService.DefaultFeed) == null, "pre-releases are ignored");
+        bool refused = false;
+        try { UpdateService.ParseFeed(Feed("v1.3.0", "https://evil.example/SnapTool-Setup-1.3.0.exe"), V, UpdateService.DefaultFeed); }
+        catch (FormatException) { refused = true; }
+        check(refused, "an installer hosted anywhere but the project's GitHub releases is refused");
+
+        // Download + checksum against a throw-away local web server.
+        var payload = new byte[200_000];
+        new Random(3).NextBytes(payload);
+        string goodSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+        int port = 41000 + Environment.TickCount % 2000;
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        _ = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                System.Net.HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); } catch { return; }
+                if (ctx.Request.Url!.AbsolutePath == "/feed")
+                {
+                    var json = System.Text.Encoding.UTF8.GetBytes(Feed("v9.9.9", $"http://127.0.0.1:{port}/SnapTool-Setup-9.9.9.exe", name: "SnapTool-Setup-9.9.9.exe", digest: "sha256:" + goodSha));
+                    ctx.Response.OutputStream.Write(json);
+                }
+                else ctx.Response.OutputStream.Write(payload);
+                ctx.Response.Close();
+            }
+        });
+        string oldFeed = App.Settings.UpdateFeedUrl;
+        try
+        {
+            App.Settings.UpdateFeedUrl = $"http://127.0.0.1:{port}/feed";
+            var found = await UpdateService.CheckAsync();
+            check(found?.Version == new Version(9, 9, 9), "the update check reads a (test) feed over HTTP");
+            string file = await UpdateService.DownloadAsync(found!);
+            check(File.Exists(file) && File.ReadAllBytes(file).SequenceEqual(payload), "the installer downloads intact and passes its checksum");
+            File.Delete(file);
+            bool rejected = false;
+            try { await UpdateService.DownloadAsync(found! with { Sha256 = new string('0', 64) }); }
+            catch (InvalidDataException) { rejected = true; }
+            check(rejected && !File.Exists(file), "a download that doesn't match its checksum is rejected and deleted");
+        }
+        finally
+        {
+            App.Settings.UpdateFeedUrl = oldFeed;
+            listener.Stop();
         }
     }
 

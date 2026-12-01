@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using SnapTool.Editor;
 
@@ -89,6 +92,161 @@ public partial class App : Application
 
         if (e.Args.Contains("--capture")) _capture.Start(false, 300);
         MemoryTrim.Soon();
+
+        AutoStart.RepairIfMoved();
+        if (e.Args.Contains("--updated"))
+        {
+            try { Directory.Delete(Path.Combine(Path.GetTempPath(), "SnapTool-Update"), true); } catch { /* already gone */ }
+            Log.Write($"Updated to {UpdateService.Current}");
+            _tray.ShowBalloon($"SnapTool updated to {UpdateService.Current}", "Your settings were kept.");
+        }
+        _tray.CheckUpdatesRequested += () => CheckForUpdatesInteractive();
+        StartUpdateChecks();
+    }
+
+    // ---------- updates ----------
+
+    DispatcherTimer? _updateTimer, _retryTimer;
+    UpdateInfo? _pending;      // a newer release that hasn't been installed yet
+    Version? _announced;       // the version we've already told the user about
+    bool _updating;
+
+    void StartUpdateChecks()
+    {
+        // First look shortly after start-up (not while Windows is still busy signing in), then once a day.
+        _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = TimeSpan.FromHours(24);
+            if (!Settings.CheckForUpdates) return;
+            try
+            {
+                var update = await UpdateService.CheckAsync();
+                Log.Write(update == null ? $"Update check: {UpdateService.Current} is current" : $"Update check: {update.Version} is available");
+                if (update != null) OnUpdateFound(update);
+            }
+            catch (Exception ex) { Log.Write("Update check failed: " + ex.Message); } // offline etc.: just try again tomorrow
+        };
+        _updateTimer.Start();
+    }
+
+    void OnUpdateFound(UpdateInfo update)
+    {
+        _pending = update;
+        bool auto = Settings.InstallUpdatesAutomatically && UpdateService.IsPerUserInstall() && update.Sha256 != null;
+        if (auto)
+        {
+            TryAutoInstall();
+            return;
+        }
+        if (_announced == update.Version) return;
+        _announced = update.Version;
+        _tray!.ShowBalloon($"SnapTool {update.Version} is available", "Click to update. Your settings are kept.", () => _ = InstallPendingAsync(true));
+    }
+
+    /// <summary>Installs the update by itself, but only while nothing could be lost: no editor, no open capture.</summary>
+    void TryAutoInstall()
+    {
+        if (_pending == null || _updating) return;
+        if (IsBusy())
+        {
+            if (_announced != _pending.Version)
+            {
+                _announced = _pending.Version;
+                _tray!.ShowBalloon($"SnapTool {_pending.Version} is ready", "It will install when you've closed the editor.", () => _ = InstallPendingAsync(true));
+            }
+            _retryTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
+            _retryTimer.Tick -= RetryTick;
+            _retryTimer.Tick += RetryTick;
+            _retryTimer.Start();
+            return;
+        }
+        _ = InstallPendingAsync(false);
+    }
+
+    void RetryTick(object? sender, EventArgs e)
+    {
+        _retryTimer?.Stop();
+        TryAutoInstall();
+    }
+
+    bool IsBusy() =>
+        _capture?.IsBusy == true
+        || Windows.OfType<Window>().Any(w => w.IsVisible && w is not ToastWindow)
+        || UpdateService.OtherInstancesRunning();
+
+    async Task InstallPendingAsync(bool userInitiated)
+    {
+        if (_updating || _pending is not { } update) return;
+        // A copy that isn't the per-user installed one (portable exe, old all-users install) can't be replaced silently.
+        if (!UpdateService.IsPerUserInstall() || update.Sha256 == null)
+        {
+            if (!string.IsNullOrEmpty(update.PageUrl))
+                Process.Start(new ProcessStartInfo(update.PageUrl) { UseShellExecute = true });
+            return;
+        }
+        if (userInitiated)
+        {
+            // Closing an editor asks about unsaved markup; if the user cancels, the update waits.
+            foreach (var editor in Windows.OfType<EditorWindow>().ToList())
+            {
+                editor.Close();
+                if (editor.IsVisible) return;
+            }
+        }
+        _updating = true;
+        try
+        {
+            _tray!.ShowBalloon($"Updating SnapTool to {update.Version}", "Downloading…");
+            string installer = await UpdateService.DownloadAsync(update);
+            Log.Write($"Installing {update.Version} from {installer}");
+            _tray.ShowBalloon($"Installing SnapTool {update.Version}", "SnapTool restarts in a moment.");
+            UpdateService.LaunchInstaller(installer);
+            await Task.Delay(1500);
+            Shutdown(); // the installer closes anything left, replaces the program and starts the new version
+        }
+        catch (Exception ex)
+        {
+            _updating = false;
+            Log.Write("Update failed: " + ex);
+            _tray!.ShowBalloon("SnapTool update failed", ex.Message + "\nSnapTool keeps running the current version.", null, true);
+        }
+    }
+
+    /// <summary>"Check for updates" from the tray menu or Settings: always answers, and offers to install.</summary>
+    public async void CheckForUpdatesInteractive(Action<string>? status = null)
+    {
+        if (_tray == null) // a stand-alone editor window (opened from Explorer): only the tray instance updates the program
+        {
+            status?.Invoke("Updates are handled by the SnapTool tray app, which isn't running in this window.");
+            return;
+        }
+        status?.Invoke("Checking…");
+        try
+        {
+            var update = await UpdateService.CheckAsync();
+            if (update == null)
+            {
+                string upToDate = $"SnapTool {UpdateService.Current} is up to date.";
+                status?.Invoke(upToDate);
+                if (status == null) _tray!.ShowBalloon("No update", upToDate);
+                return;
+            }
+            _pending = update;
+            status?.Invoke($"{update.Version} is available.");
+            string how = UpdateService.IsPerUserInstall() && update.Sha256 != null
+                ? "SnapTool will restart to install it; your settings are kept."
+                : "It will open the download page.";
+            var answer = MessageBox.Show($"SnapTool {update.Version} is available (you have {UpdateService.Current}).\n\nInstall it now? {how}",
+                "SnapTool update", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Yes) await InstallPendingAsync(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Update check failed: " + ex.Message);
+            status?.Invoke("Couldn't check: " + ex.Message);
+            if (status == null) _tray!.ShowBalloon("Couldn't check for updates", ex.Message, null, true);
+        }
     }
 
     public static App Instance => (App)Current;
