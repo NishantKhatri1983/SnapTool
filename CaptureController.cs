@@ -85,6 +85,7 @@ public sealed class CaptureController
         _lastImage = image;
         _lastPath = null;
         string? saveError = null, copyError = null;
+        int burst = 1; // captures now in the clipboard (more than one when taken in quick succession)
 
         // Encode the PNG once and use it for both the file and the clipboard.
         byte[]? png = null;
@@ -102,7 +103,7 @@ public sealed class CaptureController
         }
         if (s.CopyToClipboard)
         {
-            try { OutputService.CopyToClipboard(image, png); }
+            try { burst = BurstClipboard.Copy(image, png ?? OutputService.EncodePng(image), _lastPath, s); }
             catch (Exception ex) { copyError = ex.Message; }
         }
         if (s.OpenEditorAfterCapture) OpenLast();
@@ -120,6 +121,7 @@ public sealed class CaptureController
             string what = s.CopyToClipboard && _lastPath != null ? "Copied and saved" : s.CopyToClipboard ? "Copied" : _lastPath != null ? "Saved" : "Captured";
             string detail = $"{image.PixelWidth} × {image.PixelHeight}{(scrolled ? " (scrolling)" : "")}" +
                             (_lastPath != null ? $" → {Path.GetFileName(_lastPath)}" : "");
+            if (burst > 1) { what = $"Copied {burst} captures"; detail = "Ctrl+V pastes all of them  •  " + detail; }
             _tray.ShowBalloon(what, detail, OpenLast);
         }
     }

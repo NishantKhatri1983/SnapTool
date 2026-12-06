@@ -33,6 +33,7 @@ internal static class SelfTest
             TestManualScroll(outDir, Check, log);
             TestManualScrollNoisy(outDir, Check, log);
             TestScrollSpeed(Check, log);
+            TestBurst(outDir, Check);
             TimeScreenGrab(log);
             await TestEditor(outDir, Check);
             await TestSettings(outDir, Check);
@@ -47,6 +48,72 @@ internal static class SelfTest
         }
         File.WriteAllLines(Path.Combine(outDir, "selftest.log"), log);
         return ok;
+    }
+
+    // ---------- burst clipboard ----------
+
+    static BitmapSource NumberedImage(int n, int w = 320, int h = 180)
+    {
+        var colors = new[] { Brushes.IndianRed, Brushes.SeaGreen, Brushes.SteelBlue, Brushes.Goldenrod, Brushes.MediumOrchid };
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(colors[n % colors.Length], null, new Rect(0, 0, w, h));
+            var ft = new FormattedText(n.ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"), 96, Brushes.White, 1.0);
+            dc.DrawText(ft, new Point(w / 2 - ft.Width / 2, h / 2 - ft.Height / 2));
+        }
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        return Imaging.Normalize(rtb);
+    }
+
+    /// <summary>"--burst-demo folder [count]": copies count numbered captures as a burst and leaves them in the clipboard (to paste by hand).</summary>
+    public static void BurstDemo(string dir, int count)
+    {
+        Directory.CreateDirectory(dir);
+        var s = new AppSettings();
+        for (int i = 1; i <= count; i++)
+        {
+            var img = NumberedImage(i);
+            var png = OutputService.EncodePng(img);
+            string path = Path.Combine(dir, $"Snap_{i}.png");
+            File.WriteAllBytes(path, png);
+            BurstClipboard.Copy(img, png, path, s);
+        }
+    }
+
+    static void TestBurst(string outDir, Action<bool, string> check)
+    {
+        string dir = Path.Combine(outDir, "burst");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        Directory.CreateDirectory(dir);
+        var s = new AppSettings { BurstSeconds = 5, BurstMax = 3 };
+        int Add(int n)
+        {
+            var img = NumberedImage(n);
+            var png = OutputService.EncodePng(img);
+            string path = Path.Combine(dir, $"Snap_{n}.png");
+            File.WriteAllBytes(path, png);
+            return BurstClipboard.Copy(img, png, path, s);
+        }
+        check(Add(1) == 1, "burst: the first capture is just one image");
+        var one = Clipboard.GetDataObject();
+        check(one != null && one.GetDataPresent(DataFormats.Dib) && !one.GetDataPresent(DataFormats.FileDrop),
+            "burst: a single capture is a plain bitmap, as before");
+        check(Add(2) == 2 && Add(3) == 3, "burst: captures in quick succession pile up");
+        var d = Clipboard.GetDataObject();
+        check(d != null && d.GetDataPresent(DataFormats.Dib) && d.GetDataPresent("PNG"), "burst: the newest image is still there as a bitmap");
+        var files = Clipboard.GetFileDropList().Cast<string>().Select(Path.GetFileName).ToArray();
+        check(files.SequenceEqual(new[] { "Snap_1.png", "Snap_2.png", "Snap_3.png" }), "burst: file list is all three, oldest first (" + string.Join(",", files) + ")");
+        string html = Clipboard.GetData(DataFormats.Html) as string ?? "";
+        check(System.Text.RegularExpressions.Regex.Matches(html, "<img ").Count == 3, "burst: HTML holds all three images");
+        check(Add(4) == 3 && Clipboard.GetFileDropList().Cast<string>().Select(Path.GetFileName).First() == "Snap_2.png",
+            "burst: beyond the cap the oldest drops out");
+        Clipboard.SetText("something else");
+        check(Add(5) == 1, "burst: copying something else in between starts a new burst");
+        s.BurstSeconds = 0;
+        check(Add(6) == 1 && !Clipboard.ContainsFileDropList(), "burst: off means one image at a time");
     }
 
     // ---------- scrolling capture ----------

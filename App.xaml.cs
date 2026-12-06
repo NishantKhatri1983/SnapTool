@@ -49,6 +49,16 @@ public partial class App : Application
             return;
         }
 
+        // SnapTool.exe --burst-demo folder [count]: leaves a burst of numbered test captures in the clipboard.
+        int demoArg = Array.IndexOf(e.Args, "--burst-demo");
+        if (demoArg >= 0 && demoArg + 1 < e.Args.Length)
+        {
+            int count = demoArg + 2 < e.Args.Length && int.TryParse(e.Args[demoArg + 2], out var c) ? c : 3;
+            SelfTest.BurstDemo(e.Args[demoArg + 1], count);
+            Shutdown();
+            return;
+        }
+
         // "SnapTool.exe picture.png" opens just the editor (works while the tray app is running too).
         var file = e.Args.FirstOrDefault(a => !a.StartsWith("--") && File.Exists(a));
         if (file != null)

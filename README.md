@@ -101,6 +101,12 @@ After a capture the image is **copied to the clipboard** (as bitmap and PNG) and
 `Pictures\SnapTool\Snap_<date>_<time>.png`. A notification appears, and clicking it opens the editor.
 You can also use the tray menu: *Open last capture in editor*, *Recent captures*, or *Open image in editor…*.
 
+**Burst copy.** Captures taken within 5 seconds of each other (a setting; the window restarts after each capture)
+are copied to the clipboard together, so one Ctrl+V pastes all of them, oldest first, up to 10. The clipboard holds
+the whole burst in several formats and each app takes what it prefers: Word (and Office apps that paste like it) get every picture
+in the document; chat apps and browsers (Teams, Claude, ChatGPT) get them as attached files; single-image apps like
+Paint get the newest one. Copying something else in between, or waiting longer than the window, starts a new burst.
+
 ## Editor
 
 Tools (shortcut): Select (V), Arrow (A), Line (L), Shape (R: rectangle, rounded or ellipse, optional fill),
@@ -144,6 +150,7 @@ Everything is stored in `%APPDATA%\SnapTool\settings.json`. The palette, tool sh
 | `RecordMicrophoneId` | empty | Windows id of the microphone; empty = the default one (pick it in Settings) |
 | `RecordFps`, `RecordShowCursor` | 30, true | Frames per second (5–60), pointer in the video |
 | `CopyToClipboard`, `AutoSave`, `OpenEditorAfterCapture`, `ShowNotification` | true, true, false, true | What happens after a capture |
+| `BurstSeconds`, `BurstMax` | 5, 10 | Captures within this many seconds are copied together (0 = off); most kept together |
 | `SaveFolder` | `%USERPROFILE%\Pictures\SnapTool` | Environment variables allowed |
 | `FileNameTemplate` | `Snap_{yyyy-MM-dd_HH-mm-ss}` | `{…}` = date format, `{n:000}` = running number |
 | `ImageFormat`, `JpegQuality` | `png`, 92 | `png` or `jpg` |
@@ -176,6 +183,7 @@ and quit any other screenshot tool using that key (or change its hotkey) so the 
 | `Log.cs` | `%APPDATA%\SnapTool\snaptool.log` (hotkey registration, capture errors) |
 | `ScreenGrabber.cs` | Screen copy, window list (DWM frame bounds), bitmap conversion |
 | `OutputService.cs` | File naming, PNG/JPG/BMP saving, clipboard |
+| `BurstClipboard.cs` | Quick successive captures copied together (HTML + file list + newest bitmap) |
 | `Editor/EditorWindow.*` | Toolbar, style bar, save/copy/print/resize |
 | `Editor/RecentStrip.cs` | Recent captures timeline (folder watcher, thumbnails, drag-out) |
 | `Editor/EditorCanvas.cs` | Drawing surface: tools, selection, handles, text editing, crop, undo |

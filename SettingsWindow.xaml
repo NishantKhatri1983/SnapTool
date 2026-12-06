@@ -119,6 +119,13 @@
                         <CheckBox x:Name="AutoSaveBox" Content="Save it automatically to the save folder"/>
                         <CheckBox x:Name="OpenEditorBox" Content="Open it in the editor"/>
                         <CheckBox x:Name="NotifyBox" Content="Show a notification (click it to open the editor)"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <TextBlock Text="Captures taken within" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="BurstBox" MinWidth="100" Margin="8,0,8,0"/>
+                            <TextBlock Text="of each other are copied together" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Hint}"
+                                   Text="One Ctrl+V then pastes all of them, oldest first (up to 10), e.g. in Word, Teams and chat apps. Apps that take a single picture, like Paint, get the newest one."/>
                     </StackPanel>
                 </Border>
 

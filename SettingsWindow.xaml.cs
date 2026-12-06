@@ -25,6 +25,7 @@ public partial class SettingsWindow : Window
     static readonly int[] RecentCounts = { 10, 20, 40, 80, 150, 300 };
     static readonly int[] MaxHeights = { 5000, 10000, 20000, 40000, 60000 };
     static readonly int[] FrameRates = { 15, 24, 30, 60 };
+    static readonly int[] BurstWindows = { 0, 3, 5, 8, 10, 15, 30 };
     static readonly (string Action, string Label)[] TrayActionLabels =
     {
         ("Capture", "Capture"), ("ScrollCapture", "Scrolling capture"), ("Record", "Record screen"), ("OpenEditor", "Open the editor (last capture)"), ("None", "Nothing"),
@@ -60,6 +61,7 @@ public partial class SettingsWindow : Window
 
         foreach (var (tool, label) in Tools) DefaultToolBox.Items.Add(new ComboBoxItem { Content = label, Tag = tool });
         foreach (var n in RecentCounts) RecentCountBox.Items.Add(new ComboBoxItem { Content = n.ToString(), Tag = n });
+        foreach (var b in BurstWindows) BurstBox.Items.Add(new ComboBoxItem { Content = b == 0 ? "never (off)" : $"{b} seconds", Tag = b });
         foreach (var h in MaxHeights) MaxHeightBox.Items.Add(new ComboBoxItem { Content = $"{h:N0} px", Tag = h });
         foreach (var (action, label) in TrayActionLabels)
         {
@@ -148,6 +150,7 @@ public partial class SettingsWindow : Window
         AutoSaveBox.IsChecked = s.AutoSave;
         OpenEditorBox.IsChecked = s.OpenEditorAfterCapture;
         NotifyBox.IsChecked = s.ShowNotification;
+        SelectNearest(BurstBox, BurstWindows, s.BurstSeconds);
 
         FolderBox.Text = s.SaveFolder;
         TemplateBox.Text = s.FileNameTemplate;
@@ -229,6 +232,7 @@ public partial class SettingsWindow : Window
         s.AutoSave = AutoSaveBox.IsChecked == true;
         s.OpenEditorAfterCapture = OpenEditorBox.IsChecked == true;
         s.ShowNotification = NotifyBox.IsChecked == true;
+        s.BurstSeconds = SelectedTag(BurstBox) is int burst ? burst : 5;
         s.SaveFolder = folder;
         s.FileNameTemplate = string.IsNullOrWhiteSpace(TemplateBox.Text) ? new AppSettings().FileNameTemplate : TemplateBox.Text.Trim();
         s.ImageFormat = SelectedTag(FormatBox) as string ?? "png";

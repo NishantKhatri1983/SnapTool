@@ -44,6 +44,10 @@ public sealed class AppSettings
     public bool AutoSave { get; set; } = true;
     public bool OpenEditorAfterCapture { get; set; } = false;
     public bool ShowNotification { get; set; } = true;
+    /// <summary>Captures taken within this many seconds of each other are put in the clipboard together, so one Ctrl+V pastes them all (0 = off).</summary>
+    public int BurstSeconds { get; set; } = 5;
+    /// <summary>The most captures kept together in the clipboard; beyond that the oldest drop out.</summary>
+    public int BurstMax { get; set; } = 10;
 
     // Saving
     public string SaveFolder { get; set; } = "%USERPROFILE%\\Pictures\\SnapTool";
@@ -154,6 +158,8 @@ public sealed class AppSettings
         ScrollMaxHeight = Math.Clamp(ScrollMaxHeight, 1000, 60000);
         ScrollSettleMs = Math.Clamp(ScrollSettleMs, 30, 3000);
         RecentStripCount = Math.Clamp(RecentStripCount, 1, 300);
+        BurstSeconds = Math.Clamp(BurstSeconds, 0, 120);
+        BurstMax = Math.Clamp(BurstMax, 2, 30);
         TrayClickAction = TrayActions.FirstOrDefault(a => a.Equals(TrayClickAction, StringComparison.OrdinalIgnoreCase)) ?? "Capture";
         TrayDoubleClickAction = TrayActions.FirstOrDefault(a => a.Equals(TrayDoubleClickAction, StringComparison.OrdinalIgnoreCase)) ?? "OpenEditor";
     }

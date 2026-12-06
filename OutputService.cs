@@ -92,12 +92,12 @@ public static class OutputService
     /// Puts the image on the clipboard as a plain bitmap (CF_DIB; Windows derives the other bitmap formats from it on
     /// request) and as PNG (apps like Slack/Teams prefer PNG). One bitmap copy, not several, keeps big captures light.
     /// </summary>
-    public static void CopyToClipboard(BitmapSource img, byte[]? png = null)
+    public static void CopyToClipboard(BitmapSource img, byte[]? png = null, Action<DataObject>? extra = null)
     {
         var data = new DataObject();
         data.SetData(DataFormats.Dib, Dib(img), false);
         data.SetData("PNG", new MemoryStream(png ?? EncodePng(img)), false);
-
+        extra?.Invoke(data); // e.g. the rest of a burst of captures
         for (int attempt = 0; ; attempt++)
         {
             try
