@@ -11,7 +11,6 @@
 #define AppName "SnapTool"
 #define AppExe "SnapTool.exe"
 #define AppUrl "https://github.com/NishantKhatri1983/SnapTool"
-#define DotNetUrl "https://dotnet.microsoft.com/download/dotnet/10.0"
 
 [Setup]
 ; Keep this AppId for every future version so upgrades replace the installed copy.
@@ -67,31 +66,9 @@ Filename: "{app}\{#AppExe}"; Description: "Start SnapTool now"; Flags: nowait po
 Filename: "{app}\{#AppExe}"; Parameters: "--quiet --updated"; Flags: nowait; Check: WizardSilent
 
 [Code]
-// SnapTool targets .NET 8 and rolls forward to newer versions, so any .NET Desktop Runtime (x64) from 8 up works.
-// .NET 8 and 9 are out of support since November 2026, so a missing runtime is pointed at .NET 10 (long-term support).
-function HasDesktopRuntime(Root: String): Boolean;
-var
-  FindRec: TFindRec;
-  Major: Integer;
-begin
-  Result := False;
-  if FindFirst(Root + '\dotnet\shared\Microsoft.WindowsDesktop.App\*', FindRec) then
-  try
-    repeat
-      if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (FindRec.Name <> '.') and (FindRec.Name <> '..') then
-      begin
-        Major := StrToIntDef(Copy(FindRec.Name, 1, Pos('.', FindRec.Name + '.') - 1), 0);
-        if Major >= 8 then Result := True;
-      end;
-    until Result or not FindNext(FindRec);
-  finally
-    FindClose(FindRec);
-  end;
-end;
-
 function InitializeSetup(): Boolean;
 var
-  ErrorCode, Waited: Integer;
+  Waited: Integer;
 begin
   Result := True;
   // SnapTool updating itself starts this setup and then exits; give it a moment to let go of its single-instance lock.
@@ -115,12 +92,6 @@ begin
       Result := False;
       Exit;
     end;
-  if HasDesktopRuntime(ExpandConstant('{commonpf64}')) then Exit;
-  if MsgBox('SnapTool needs the Microsoft .NET Desktop Runtime 10 (x64), which isn''t installed on this PC.' + #13#10#13#10 +
-            'Open the download page now? On that page, choose ".NET Desktop Runtime" > Windows "x64" and install it. ' +
-            'SnapTool will be installed either way, and starts once the runtime is there.',
-            mbConfirmation, MB_YESNO) = IDYES then
-    ShellExec('open', '{#DotNetUrl}', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

@@ -11,3 +11,4 @@ obj/
 # Local captures and logs
 *.log
 !docs/selftest.log
+target/

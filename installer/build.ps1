@@ -1,15 +1,20 @@
-# Builds the release files: bin\publish\SnapTool.exe (portable, needs .NET 8 Desktop Runtime or newer)
-# and bin\installer\SnapTool-Setup-<version>.exe. Needs the .NET 8 SDK and Inno Setup 6 (ISCC.exe).
+# Build the native x64 portable executable and per-user installer.
 param([string]$Iscc = "")
-
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$version = ([xml](Get-Content "$root\SnapTool.csproj")).Project.PropertyGroup.Version
-$publish = "$root\bin\publish"
-
-dotnet publish "$root\SnapTool.csproj" -c Release -r win-x64 --self-contained false `
-    -p:PublishSingleFile=true -p:EnableSingleFileAnalyzer=false -p:DebugType=none -o $publish --nologo
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+$publish = Join-Path $root 'bin\publish'
+Push-Location $root
+try {
+    $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
+    $version = $metadata.packages[0].version
+    cargo build --release --locked
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    New-Item -ItemType Directory -Force -Path $publish | Out-Null
+    Copy-Item -LiteralPath (Join-Path $metadata.target_directory 'release\SnapTool.exe') -Destination $publish
+} finally {
+    Pop-Location
+}
 
 if (-not $Iscc) {
     $Iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno\ISCC.exe",

@@ -2,9 +2,7 @@
 
 A small, lightweight screenshot and markup tool for Windows 11: region, window and full-screen capture, a manual
 scrolling capture that stitches long pages as you scroll, screen recording to MP4 with the PC's sound and/or a microphone, and a simple editor (arrows, shapes, text, callouts, blur, crop, resize, print).
-C# / .NET 8 (WPF + a WinForms capture overlay), no third-party packages. It idles at about 100 MB committed memory and 0% CPU.
-
-![Editor](docs/editor_window.png)
+SnapTool 1.6 is a native Rust application for Windows x64. The tray starts the editor and settings on demand. Your 1.5 settings and shortcuts carry over.
 
 ## Download and install
 
@@ -23,23 +21,26 @@ check on demand and let you turn the automatic check or the automatic install of
 opens the download page. Releases from before 1.3.0 could be installed for all users; uninstall that copy once (Windows Settings → Apps)
 before running a newer setup, your settings stay.
 
-> **Requires the Microsoft .NET Desktop Runtime 10 (x64)**, installed separately:
-> [download it from Microsoft](https://dotnet.microsoft.com/download/dotnet/10.0) (choose *.NET Desktop Runtime* → Windows *x64*).
-> SnapTool runs on any .NET Desktop Runtime from 8 up, but .NET 8 and 9 are out of support since November 2026, so install 10
-> (long-term support until November 2028). The installer checks for a runtime and offers the link if it's missing.
+The Rust build needs no separately installed .NET runtime. Earlier releases still require the appropriate Windows Desktop Runtime.
 
 The files aren't code-signed, so Windows SmartScreen may say *Windows protected your PC* the first time. Click *More info* → *Run anyway*.
 
 ## Build from source
 
-Needs Windows 10/11 and the .NET SDK, version 8 or newer ([.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) recommended).
-The app targets .NET 8 and runs on newer runtimes.
+Use stable Rust on Windows x64 with the Windows SDK and Visual Studio C++ build tools, or the GNU toolchain with MinGW-w64 including gcc and windres. This port was tested with Rust 1.100.1 and x86_64-pc-windows-gnu.
 
-```
-dotnet build -c Release
-bin\Release\net8.0-windows\SnapTool.exe
-```
+~~~powershell
+cargo test --release --locked
+cargo build --release --locked
+target\release\SnapTool.exe --selftest "$env:TEMP\SnapTool-check"
+target\release\SnapTool.exe
+~~~
 
+The self-test generates synthetic images, videos and a log. To run the optional desktop tests in a signed-in Windows session, use the command below. Small colored test windows appear briefly. The separate ignored native_clipboard test replaces clipboard contents and belongs in an isolated test session.
+
+~~~powershell
+cargo test --locked --release interactive_ -- --ignored --test-threads=1 --nocapture
+~~~
 `installer\build.ps1` builds the release files (portable exe and installer); the installer step needs [Inno Setup 6](https://jrsoftware.org/isdl.php).
 
 SnapTool sits in the notification area. By default, click the icon to capture, double-click it to open the editor on the
@@ -71,11 +72,9 @@ Press **Enter** or **End** (or click *Done*) when you have what you want, or **E
 
 - Fixed parts such as title bars, toolbars, sticky headers and footers appear once, not repeated.
 - If you jump further than one screen at once (for example by flinging the scrollbar, or flicking the wheel hard in a
-  browser that speeds up fast wheel turns), the panel says *Lost track – scroll back a little*.
+  browser that speeds up fast wheel turns), the panel says *Scroll back*.
   Scroll back until it overlaps what was already captured and it continues.
-- Stretches with nothing to match, such as a blank gap taller than the area or many identical rows, are scrolled past
-  at your recent speed. When there's really nothing to go on, SnapTool stops adding rows rather than guessing, so the
-  result can miss part of such a stretch, but it never puts content in the wrong order.
+- If the area is blank or has too many identical rows, scroll back to some distinctive content. SnapTool pauses stitching when it cannot establish a reliable overlap.
 - While the session runs, Enter, End and Esc go to SnapTool, not to the app you're scrolling.
 - The old automatic mode (SnapTool scrolls with the mouse wheel) is still available: Settings → Scrolling capture → *How it scrolls*.
 
@@ -91,9 +90,7 @@ Press **Ctrl+Shift+R** (or *Record screen* in the tray menu), choose the area ex
   buttons on the bar switch either off and on while recording. By default only the PC's sound is recorded.
 - The bar, the frame and notifications are never part of the video. The mouse pointer is (switch it off in Settings).
 - It records the screen area as it was when you picked it: if you move the window afterwards, the video keeps showing that area.
-- Uses Windows' own encoder (the graphics card's when available), so nothing extra is installed. The CPU cost grows with the
-  area: a small window is light, a whole high-resolution monitor at 30 frames per second takes most of one core. Pick 15 or 24
-  frames per second in Settings to lower it.
+- Uses Windows' own encoder (the graphics card's when available), so nothing extra is installed. The recorder tries DXGI desktop duplication and falls back to GDI if Windows denies access or the selected area spans displays. Choosing 15 or 24 fps reduces CPU load.
 - Protected video (some streaming services) records as black. Recording sound captures everything you hear, notification sounds too.
 - SnapTool won't install an update while a recording runs.
 
@@ -121,15 +118,15 @@ Highlight (H: rectangle, rounded or ellipse), Text (T), Callout (C), Blur (B, pi
 - **Copy** Ctrl+C · **Save** Ctrl+S (overwrites the capture file) · **Save as** F12 · **Print** Ctrl+P · **Undo/Redo** Ctrl+Z / Ctrl+Y
 - Zoom with Ctrl+wheel, Ctrl+0 (fit) and Ctrl+1 (100%).
 - **Recent captures timeline** along the bottom shows thumbnails of the newest captures in the save folder and updates live.
-  Click one to open it in this window, Ctrl+click opens a new window, **PageUp/PageDown** steps to the newer/older capture,
+  Click one to open it in this window, middle-click opens a new window, Ctrl/Shift+click selects multiple files, **PageUp/PageDown** steps to the newer/older capture,
   drag a thumbnail into Teams, Outlook or Explorer to attach the file, and right-click for *Copy image*, *Show in folder* or *Delete (to Recycle Bin)*.
   The *Recent captures* button in the status bar hides or shows it.
 
 ## Customizing
 
-Tray menu → **Settings…** (or the gear button in the editor) opens the settings window:
+Tray menu → **Settings…** (or the Settings button in the editor) opens the settings window:
 
-- **Hotkeys**: click a box and press the combination you want. It's checked for conflicts with other apps as you type, and your hotkeys are paused while the window is open. Backspace or *Clear* turns a hotkey off.
+- **Hotkeys**: use *Record keys* or type a shortcut. Save checks for conflicts. The tray pauses its shortcuts while Settings is open. Use *Clear* to disable one.
 - **After a capture**: copy, auto-save, open the editor, notification.
 - **Screen recording**: PC sound, microphone (and which one), frame rate, mouse pointer, recordings folder.
 - **Saving**: folder (Browse…), file name pattern with a live preview, PNG/JPG, JPG quality.
@@ -171,30 +168,21 @@ and quit any other screenshot tool using that key (or change its hotkey) so the 
 
 ## Code map
 
-| File | Role |
+| Module | Responsibility |
 |---|---|
-| `App.xaml.cs` | Startup, single instance, hotkeys, tray wiring |
-| `HotkeyService.cs` | `RegisterHotKey` on a message-only window |
-| `TrayService.cs` | Notification icon, menu, toasts, start with Windows |
-| `CaptureController.cs` | Hotkey → overlay → image → clipboard / file / editor |
-| `OverlayForm.cs` | Frozen-screen selection overlay (region / window / monitor, magnifier) |
-| `ManualScrollCapture.cs` | Manual scrolling: session, row matching against the captured image, frame and panel |
-| `ScrollCapture.cs` | Automatic scrolling mode and shared frame/row-hash helpers |
-| `Log.cs` | `%APPDATA%\SnapTool\snaptool.log` (hotkey registration, capture errors) |
-| `ScreenGrabber.cs` | Screen copy, window list (DWM frame bounds), bitmap conversion |
-| `OutputService.cs` | File naming, PNG/JPG/BMP saving, clipboard |
-| `BurstClipboard.cs` | Quick successive captures copied together (HTML + file list + newest bitmap) |
-| `Editor/EditorWindow.*` | Toolbar, style bar, save/copy/print/resize |
-| `Editor/RecentStrip.cs` | Recent captures timeline (folder watcher, thumbnails, drag-out) |
-| `Editor/EditorCanvas.cs` | Drawing surface: tools, selection, handles, text editing, crop, undo |
-| `Editor/Annotations.cs` | Arrow/line, box (rect, highlight, blur), text and callout objects |
-| `Recording/ScreenRecorder.cs` | Screen recording: video thread, shared clock, pause, finishing the MP4 |
-| `Recording/Mp4Writer.cs` | MP4 writing through Windows Media Foundation (H.264 + AAC) |
-| `Recording/AudioMixer.cs` | WASAPI capture of the PC's sound and a microphone, mixed on the recording clock |
-| `Recording/RecordController.cs`, `RecordPanelForm.cs` | Hotkey flow, the red frame and the Pause / Sound / Mic / Stop bar |
-| `Settings.cs` | `settings.json` model, defaults, live reload |
-| `SettingsWindow.*`, `HotkeyBox.cs` | Settings window and the press-to-record hotkey box |
+| src/main.rs and src/defaults.json | Startup, settings, defaults and command line |
+| src/tray.rs and src/update.rs | Single instance, global shortcuts, tray, notifications, settings reload and verified updates |
+| src/desktop.rs and src/scroll.rs | Selection overlay, panel, capture buffers and scroll stitching |
+| src/output.rs | WIC PNG encoding, JPEG and BMP saving, DIB and burst clipboard |
+| src/record.rs | DXGI, GDI, Media Foundation and WASAPI audio mixing |
+| src/editor.rs and src/ui.rs | Editable markup, history, recent captures, printing and settings |
+| src/check.rs | Synthetic self-tests and export benchmark |
 
+## Upgrade and rollback
+
+Keep a copy of the current installer and settings before changing versions. Finish recordings and save edits before installing. Both installers use the same per-user application identity. To return to 1.5, exit SnapTool, run the 1.5 installer and restore your saved settings if needed. The 1.5 build needs the .NET Desktop Runtime.
+
+The 1.5 source and historical UI examples are preserved on [the pre-migration branch](https://github.com/NishantKhatri1983/SnapTool/tree/backup/pre-rust-20261227). The images and log in docs are from the previous version.
 ## License
 
 [MIT](LICENSE). SnapTool is an independent project and is not affiliated with or endorsed by any other screenshot software vendor.
