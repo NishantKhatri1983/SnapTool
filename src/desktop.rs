@@ -282,11 +282,147 @@ pub fn pick(s: &Settings, mode: &str) -> Result<Pick> {
         select(s, mode, frozen, windows)
     }
 }
+// In client coordinates. A changed selection or WM_PAINT needs a full refresh.
+// Otherwise only the old and new cursor hints (including the loupe) can change.
+fn picker_damage(bounds: RECT, old: Option<(RECT, RECT)>, selection: RECT, hint: RECT) -> RECT {
+    if let Some((last, prior)) = old {
+        if (last.left, last.top, last.right, last.bottom)
+            == (
+                selection.left,
+                selection.top,
+                selection.right,
+                selection.bottom,
+            )
+        {
+            return RECT {
+                left: prior.left.min(hint.left).max(bounds.left),
+                top: prior.top.min(hint.top).max(bounds.top),
+                right: prior.right.max(hint.right).min(bounds.right),
+                bottom: prior.bottom.max(hint.bottom).min(bounds.bottom),
+            };
+        }
+    }
+    bounds
+}
+
+struct PickerPainter<'a> {
+    s: &'a Settings,
+    frozen: &'a Surface,
+    shade: &'a Surface,
+    color: u32,
+    video: bool,
+    scroll: bool,
+}
+impl PickerPainter<'_> {
+    fn draw(
+        &self,
+        back: &Surface,
+        previous: &mut Option<(RECT, RECT)>,
+        r: RECT,
+        p: POINT,
+        mon: RECT,
+    ) -> Result<RECT> {
+        let Self {
+            s,
+            frozen,
+            shade,
+            color,
+            video,
+            scroll,
+        } = *self;
+        let all = frozen.bounds;
+        unsafe {
+            let (x, y, w, h) = (r.left - all.left, r.top - all.top, width(r), height(r));
+            let px = (p.x + 24).min(mon.right - 330).max(mon.left) - all.left;
+            let py = (p.y + 24).min(mon.bottom - 159).max(mon.top) - all.top;
+            let hint = rect(px, py, 328, if s.on("ShowMagnifier") { 151 } else { 42 });
+            let damage = picker_damage(back.bounds, *previous, r, hint);
+            *previous = Some((r, hint));
+            let (dx, dy, dw, dh) = (damage.left, damage.top, width(damage), height(damage));
+            // Never expose the undimmed or partially composited desktop to DWM.
+            let dc = back.dc;
+            let saved = SaveDC(dc);
+            ensure!(saved != 0);
+            IntersectClipRect(dc, dx, dy, damage.right, damage.bottom);
+            BitBlt(dc, dx, dy, dw, dh, frozen.dc, dx, dy, SRCCOPY);
+            AlphaBlend(
+                dc,
+                dx,
+                dy,
+                dw,
+                dh,
+                shade.dc,
+                0,
+                0,
+                1,
+                1,
+                BLENDFUNCTION {
+                    BlendOp: 0,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: (s.num("OverlayDimPercent", 0, 90) * 255 / 100) as _,
+                    AlphaFormat: 0,
+                },
+            );
+            BitBlt(dc, x, y, w, h, frozen.dc, x, y, SRCCOPY);
+            let brush = CreateSolidBrush(color);
+            FrameRect(dc, &rect(x, y, w, h), brush);
+            DeleteObject(brush);
+            IntersectClipRect(dc, hint.left, hint.top, hint.right, hint.bottom);
+            fill(dc, rect(px, py, 328, 42), 0x302520);
+            let name = if video {
+                "Record"
+            } else if scroll {
+                "Scrolling capture"
+            } else {
+                "Capture"
+            };
+            label(
+                dc,
+                px + 6,
+                py + 3,
+                &format!("{name}   {w} Ã— {h}   Â·   Esc cancels"),
+            );
+            label(
+                dc,
+                px + 6,
+                py + 22,
+                if video {
+                    "Drag, click window or F for monitor"
+                } else {
+                    "Drag, click window, F monitor, S scroll"
+                },
+            );
+            if s.on("ShowMagnifier") {
+                StretchBlt(
+                    dc,
+                    px,
+                    py + 43,
+                    108,
+                    108,
+                    frozen.dc,
+                    p.x - all.left - 6,
+                    p.y - all.top - 6,
+                    13,
+                    13,
+                    SRCCOPY,
+                );
+                fill(dc, rect(px + 49, py + 96, 11, 1), color);
+                fill(dc, rect(px + 54, py + 91, 1, 11), color);
+            }
+            RestoreDC(dc, saved);
+            Ok(damage)
+        }
+    }
+}
+
 fn select(s: &Settings, mode: &str, mut frozen: Surface, windows: Vec<RECT>) -> Result<Pick> {
     unsafe {
         let all = frozen.bounds;
         let shade = Surface::new(rect(0, 0, 1, 1))?;
         fill(shade.dc, rect(0, 0, 1, 1), 0);
+        let bounds = rect(0, 0, width(all), height(all));
+        let back = Surface::new(bounds)?;
+        let mut previous = None;
         let hud = Window::new(all, false)?;
         let accent = editor::color(s.txt("OverlayAccentColor"));
         let color = u32::from_le_bytes([accent[0], accent[1], accent[2], 0]);
@@ -330,7 +466,8 @@ fn select(s: &Settings, mode: &str, mut frozen: Surface, windows: Vec<RECT>) -> 
                     },
                     _ => {
                         DispatchMessageW(&msg);
-                        if msg.message == WM_PAINT {
+                        if msg.message == WM_PAINT && msg.hwnd == hud.0 {
+                            previous = None;
                             prev = None
                         }
                     }
@@ -371,75 +508,28 @@ fn select(s: &Settings, mode: &str, mut frozen: Surface, windows: Vec<RECT>) -> 
             if prev != Some((p.x, p.y, start.is_some())) {
                 prev = Some((p.x, p.y, start.is_some()));
                 SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
-                let (x, y, w, h) = (r.left - all.left, r.top - all.top, width(r), height(r));
-                hud.paint(|dc| {
-                    BitBlt(dc, 0, 0, width(all), height(all), frozen.dc, 0, 0, SRCCOPY);
-                    AlphaBlend(
-                        dc,
-                        0,
-                        0,
-                        width(all),
-                        height(all),
-                        shade.dc,
-                        0,
-                        0,
-                        1,
-                        1,
-                        BLENDFUNCTION {
-                            BlendOp: 0,
-                            BlendFlags: 0,
-                            SourceConstantAlpha: (s.num("OverlayDimPercent", 0, 90) * 255 / 100)
-                                as _,
-                            AlphaFormat: 0,
-                        },
+                let painter = PickerPainter {
+                    s,
+                    frozen: &frozen,
+                    shade: &shade,
+                    color,
+                    video,
+                    scroll,
+                };
+                let damage = painter.draw(&back, &mut previous, r, p, mon)?;
+                let (dx, dy) = (damage.left, damage.top);
+                hud.paint(|screen| {
+                    BitBlt(
+                        screen,
+                        dx,
+                        dy,
+                        width(damage),
+                        height(damage),
+                        back.dc,
+                        dx,
+                        dy,
+                        SRCCOPY,
                     );
-                    BitBlt(dc, x, y, w, h, frozen.dc, x, y, SRCCOPY);
-                    let brush = CreateSolidBrush(color);
-                    FrameRect(dc, &rect(x, y, w, h), brush);
-                    DeleteObject(brush);
-                    let px = (p.x + 24).min(mon.right - 330).max(mon.left) - all.left;
-                    let py = (p.y + 24).min(mon.bottom - 159).max(mon.top) - all.top;
-                    fill(dc, rect(px, py, 328, 42), 0x302520);
-                    let name = if video {
-                        "Record"
-                    } else if scroll {
-                        "Scrolling capture"
-                    } else {
-                        "Capture"
-                    };
-                    label(
-                        dc,
-                        px + 6,
-                        py + 3,
-                        &format!("{name}   {w} Ã— {h}   Â·   Esc cancels"),
-                    );
-                    label(
-                        dc,
-                        px + 6,
-                        py + 22,
-                        if video {
-                            "Drag, click window or F for monitor"
-                        } else {
-                            "Drag, click window, F monitor, S scroll"
-                        },
-                    );
-                    if s.on("ShowMagnifier") {
-                        StretchBlt(
-                            dc,
-                            px,
-                            py + 43,
-                            108,
-                            108,
-                            frozen.dc,
-                            p.x - all.left - 6,
-                            p.y - all.top - 6,
-                            13,
-                            13,
-                            SRCCOPY,
-                        );
-                        fill(dc, rect(px + 49, py + 96, 11, 1), color);
-                        fill(dc, rect(px + 54, py + 91, 1, 11), color);
-                    }
                 });
             }
             MsgWaitForMultipleObjects(0, null(), 0, 30, QS_ALLINPUT);
@@ -659,6 +749,86 @@ fn interactive_capture() -> Result<()> {
         let scroll = Panel::new(r, false)?;
         PostMessageW(scroll.bar.0, WM_HOTKEY, 1, 0);
         ensure!(scroll.poll("240 px", ["", "", "Cancel", "Done"]) == 4);
+    }
+    Ok(())
+}
+
+#[test]
+fn picker_refreshes_old_and_new_hints() {
+    let bounds = rect(0, 0, 2560, 1600);
+    let selection = rect(-200, 30, 1800, 900);
+    let edges = |r: RECT| (r.left, r.top, r.right, r.bottom);
+    for h in [42, 151] {
+        let old = Some((selection, rect(150, 220, 328, h)));
+        let next = rect(143, 231, 328, h);
+        assert_eq!(
+            edges(picker_damage(bounds, old, selection, next)),
+            (143, 220, 478, 231 + h)
+        );
+        assert_eq!(
+            edges(picker_damage(bounds, None, selection, next)),
+            edges(bounds)
+        );
+        for changed in [rect(-200, 30, 1801, 900), rect(300, 30, 1800, 900)] {
+            assert_eq!(
+                edges(picker_damage(bounds, old, changed, next)),
+                edges(bounds)
+            );
+        }
+        assert_eq!(
+            edges(picker_damage(
+                bounds,
+                old,
+                selection,
+                rect(2500, 1580, 328, h)
+            )),
+            (150, 220, 2560, 1600)
+        );
+    }
+}
+
+#[test]
+fn picker_partial_frames_match_clean_redraws() -> Result<()> {
+    let bounds = rect(0, 0, 800, 480);
+    let mut frozen = Surface::new(rect(-800, 0, 800, 480))?;
+    for (i, b) in frozen.bytes().iter_mut().enumerate() {
+        *b = (i % 251) as u8;
+    }
+    let shade = Surface::new(rect(0, 0, 1, 1))?;
+    unsafe {
+        fill(shade.dc, shade.bounds, 0);
+    }
+    let mut back = Surface::new(bounds)?;
+    let mut reference = Surface::new(bounds)?;
+    let mut settings = defaults();
+    for magnify in [false, true] {
+        settings["ShowMagnifier"] = magnify.into();
+        let painter = PickerPainter {
+            s: &settings,
+            frozen: &frozen,
+            shade: &shade,
+            color: 0xff,
+            video: false,
+            scroll: false,
+        };
+        let mut previous = None;
+        for (x, y, w) in [
+            (50, 50, 300),
+            (57, 58, 300),
+            (370, 130, 300),
+            (580, 410, 300),
+            (320, 175, 510),
+            (300, 190, 510),
+        ] {
+            let point = POINT { x: x - 800, y };
+            let selection = rect(-720, 100, w, 230);
+            painter.draw(&back, &mut previous, selection, point, frozen.bounds)?;
+            painter.draw(&reference, &mut None, selection, point, frozen.bounds)?;
+            ensure!(
+                back.bytes() == reference.bytes(),
+                "stale pixels at {x},{y}, magnifier={magnify}"
+            );
+        }
     }
     Ok(())
 }
