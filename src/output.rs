@@ -195,7 +195,10 @@ pub fn preview(s: &Settings, video: bool) -> Result<PathBuf> {
     let folder = s.folder(if video { "RecordFolder" } else { "SaveFolder" });
     let ext = if video {
         "mp4"
-    } else if matches!(s.txt("ImageFormat").to_lowercase().as_str(), "jpg" | "jpeg") {
+    } else if matches!(
+        s.txt("ImageFormat").trim().to_lowercase().as_str(),
+        "jpg" | "jpeg"
+    ) {
         "jpg"
     } else {
         "png"
@@ -409,7 +412,12 @@ impl Burst {
         });
         Ok(())
     }
-    pub fn publish(&mut self, hwnd: HWND, img: &Frame, s: &Settings) -> Result<(PathBuf, usize)> {
+    pub fn publish(
+        &mut self,
+        hwnd: HWND,
+        img: &Frame,
+        s: &Settings,
+    ) -> Result<(PathBuf, usize, Option<String>)> {
         let png = img.png()?;
         let tmp = env::temp_dir().join("SnapTool").join("captures");
         let temp = || -> Result<PathBuf> {
@@ -435,44 +443,51 @@ impl Burst {
             atomic(&path, &png)?;
             Ok(path)
         };
-        let mut warning = None;
-        self.unsaved = None;
-        let path = if s.on("AutoSave") {
+        // Save and copy independently. Always retain the newest image for Open Last.
+        let mut warnings = Vec::new();
+        if !s.on("CopyToClipboard") {
+            self.files.clear();
+            self.last = None;
+        }
+        let mut path = PathBuf::new();
+        if s.on("AutoSave") {
             match next(s, false).and_then(|p| {
                 img.write(&p, s.num("JpegQuality", 10, 100) as u8, Some(&png))?;
                 Ok(p)
             }) {
-                Ok(p) => p,
+                Ok(p) => path = p,
+                Err(e) => warnings.push(format!("Save failed: {e}")),
+            }
+        }
+        if s.on("CopyToClipboard") {
+            let seconds = s.num("BurstSeconds", 0, 120) as u64;
+            let item = if path.as_os_str().is_empty() && seconds > 0 {
+                temp()
+            } else {
+                Ok(path.clone())
+            };
+            match item {
+                Ok(item) => self.add(
+                    item,
+                    unsafe { GetClipboardSequenceNumber() },
+                    seconds,
+                    s.num("BurstMax", 2, 30) as usize,
+                ),
                 Err(e) => {
-                    warning = Some(e);
-                    temp()?
+                    self.files.clear();
+                    warnings.push(format!("Burst unavailable: {e}"))
                 }
             }
-        } else {
-            PathBuf::new()
-        };
-        if s.on("CopyToClipboard") {
-            let item = if path.as_os_str().is_empty() && s.num("BurstSeconds", 0, 120) > 0 {
-                temp()?
-            } else {
-                path.clone()
-            };
-            self.add(
-                item,
-                unsafe { GetClipboardSequenceNumber() },
-                s.num("BurstSeconds", 0, 120) as u64,
-                s.num("BurstMax", 2, 30) as usize,
-            );
-            clipboard(hwnd, img, &png, &self.files)
-                .with_context(|| format!("Capture stored at {}", path.display()))?;
+            if let Err(e) = clipboard(hwnd, img, &png, &self.files) {
+                self.files.clear();
+                warnings.push(format!("Copy failed: {e}"));
+            }
             self.seq = unsafe { GetClipboardSequenceNumber() };
         }
-        if path.as_os_str().is_empty() {
-            self.unsaved = Some(std::sync::Arc::new(png))
-        }
-        if let Some(e) = warning {
-            anyhow::bail!("Save failed ({e}). Temporary copy at {}", path.display())
-        }
+        self.unsaved = path
+            .as_os_str()
+            .is_empty()
+            .then(|| std::sync::Arc::new(png));
         Ok((
             path,
             if s.on("CopyToClipboard") {
@@ -480,6 +495,7 @@ impl Burst {
             } else {
                 1
             },
+            (!warnings.is_empty()).then(|| warnings.join("\n")),
         ))
     }
 }
@@ -497,6 +513,19 @@ mod tests {
         assert_eq!(b.files.len(), 1);
         b.add("6".into(), 1, 0, 3);
         assert!(b.files.is_empty())
+    }
+    #[test]
+    fn retain_on_failed_save() -> Result<()> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        let mut s = defaults();
+        s["CopyToClipboard"] = false.into();
+        s["SaveFolder"] = env::current_exe()?.to_string_lossy().to_string().into();
+        let mut burst = Burst::default();
+        let frame = crate::check::pixels(32, 32, false);
+        let (path, _, warning) = burst.publish(null_mut(), &frame, &s)?;
+        ensure!(path.as_os_str().is_empty() && warning.unwrap().contains("Save failed"));
+        ensure!(burst.unsaved.as_ref().unwrap().as_ref() == &frame.png()?);
+        Ok(())
     }
     #[test]
     fn formats() {
@@ -529,7 +558,9 @@ fn native_clipboard() -> Result<()> {
         s["FileNameTemplate"] = "Snap_{n:000}".into();
         let mut b = Burst::default();
         for i in 1..=3 {
-            let (file, count) = b.publish(win.0, &crate::check::pixels(320, 180, false), &s)?;
+            let (file, count, warning) =
+                b.publish(win.0, &crate::check::pixels(320, 180, false), &s)?;
+            ensure!(warning.is_none());
             ensure!(count == i && file.ends_with(format!("Snap_{i:03}.png")));
         }
         ensure!(OpenClipboard(win.0) != 0);

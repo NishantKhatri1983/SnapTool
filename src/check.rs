@@ -201,7 +201,9 @@ pub fn demo(args: &[String]) -> Result<()> {
         m.text = i.to_string();
         m.b = pos2(200., 120.);
         doc.marks.push(m);
-        burst.publish(win.0, &doc.flatten(), &s)?;
+        if let Some(e) = burst.publish(win.0, &doc.flatten(), &s)?.2 {
+            anyhow::bail!("{e}")
+        }
     }
     Ok(())
 }

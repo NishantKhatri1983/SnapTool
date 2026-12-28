@@ -60,7 +60,7 @@ Press **Ctrl+Shift+S**. The screen freezes under a dimmed overlay:
 - **Drag** to capture a region
 - **Click** to capture the highlighted window (or the monitor when over the desktop)
 - **F** / **Enter** captures the whole monitor
-- **S** switches to scrolling capture (see below)
+- **S** toggles scrolling capture (see below)
 - **Arrow keys** move the cursor 1 px (Shift = 10 px). **Esc** or right-click cancels
 
 ### Scrolling capture
@@ -95,7 +95,9 @@ Press **Ctrl+Shift+R** (or *Record screen* in the tray menu), choose the area ex
 - SnapTool won't install an update while a recording runs.
 
 After a capture the image is **copied to the clipboard** (as bitmap and PNG) and **saved** to
-`Pictures\SnapTool\Snap_<date>_<time>.png`. A notification appears, and clicking it opens the editor.
+`Pictures\SnapTool\Snap_<date>_<time>.png`. A single pop-up updates in place after each shot. Click to edit the latest capture or right-click to dismiss.
+The pop-up fades out after 1.8 seconds. Hover to pause it. After you move away, it stays for another 1.2 seconds.
+For a burst it shows the number of screenshots copied and the Ctrl+V shortcut. Windows balloons are reserved for errors.
 You can also use the tray menu: *Open last capture in editor*, *Recent captures*, or *Open image in editor…*.
 
 **Burst copy.** Captures taken within 5 seconds of each other (a setting; the window restarts after each capture)
@@ -171,7 +173,7 @@ and quit any other screenshot tool using that key (or change its hotkey) so the 
 | Module | Responsibility |
 |---|---|
 | src/main.rs and src/defaults.json | Startup, settings, defaults and command line |
-| src/tray.rs and src/update.rs | Single instance, global shortcuts, tray, notifications, settings reload and verified updates |
+| src/tray.rs, src/toast.rs and src/update.rs | Single instance, global shortcuts, tray, notifications, settings reload and verified updates |
 | src/desktop.rs and src/scroll.rs | Selection overlay, panel, capture buffers and scroll stitching |
 | src/output.rs | WIC PNG encoding, JPEG and BMP saving, DIB and burst clipboard |
 | src/record.rs | DXGI, GDI, Media Foundation and WASAPI audio mixing |

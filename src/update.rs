@@ -3,9 +3,19 @@ use sha2::{Digest, Sha256};
 use url::Url;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PAGE: &str = "https://github.com/NishantKhatri1983/SnapTool/releases/latest";
+pub struct Offer {
+    pub tag: String,
+    url: Url,
+    digest: String,
+}
+impl Offer {
+    pub fn can_install(&self) -> bool {
+        installed() && self.digest.len() == 71 && self.digest.starts_with("sha256:")
+    }
+}
 pub enum Outcome {
     Current,
-    Notify(String),
+    Available(Offer),
     Ready(PathBuf, String),
 }
 fn version(tag: &str) -> Result<[u32; 3]> {
@@ -73,11 +83,7 @@ pub fn check(s: &Settings) -> Result<Outcome> {
         .ok()
         .filter(|u| u.scheme() == "https" || local(u))
         .unwrap_or(Url::parse(defaults().txt("UpdateFeedUrl"))?);
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(180)))
-        .user_agent("SnapTool-updater")
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
+    let agent = client();
     let json = agent
         .get(feed.as_str())
         .call()?
@@ -86,10 +92,22 @@ pub fn check(s: &Settings) -> Result<Outcome> {
     let Some((tag, url, digest)) = parse(&json, &feed)? else {
         return Ok(Outcome::Current);
     };
-    if !installed() || !s.on("InstallUpdatesAutomatically") {
-        return Ok(Outcome::Notify(tag));
-    }
-    ensure!(digest.len() == 71, "Missing installer checksum");
+    Ok(Outcome::Available(Offer { tag, url, digest }))
+}
+fn client() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(180)))
+        .user_agent("SnapTool-updater")
+        .build();
+    ureq::Agent::new_with_config(config)
+}
+pub fn download(offer: Offer) -> Result<Outcome> {
+    ensure!(
+        offer.can_install(),
+        "Missing installer checksum or portable installation"
+    );
+    let Offer { url, digest, .. } = offer;
+    let agent = client();
     let bytes = agent
         .get(url.as_str())
         .call()?

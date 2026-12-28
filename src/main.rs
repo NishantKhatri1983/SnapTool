@@ -21,6 +21,7 @@ mod editor;
 mod output;
 mod record;
 mod scroll;
+mod toast;
 mod tray;
 mod ui;
 mod update;

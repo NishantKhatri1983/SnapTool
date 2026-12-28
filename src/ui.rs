@@ -34,11 +34,16 @@ pub fn file(save: Option<&Path>) -> Option<PathBuf> {
             }
         }
         let types = wide(if save.is_some() {
-            "Image files\0*.png;*.jpg;*.jpeg;*.bmp\0PNG\0*.png\0JPEG\0*.jpg\0Bitmap\0*.bmp\0"
+            "PNG\0*.png\0JPEG\0*.jpg;*.jpeg\0Bitmap\0*.bmp\0"
         } else {
             "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif;*.tiff;*.ico\0All files\0*.*\0"
         });
-        let default = wide("png");
+        let (index, extension) = match save.map(output::ext).as_deref() {
+            Some("jpg" | "jpeg") => (2, "jpg"),
+            Some("bmp") => (3, "bmp"),
+            _ => (1, "png"),
+        };
+        let default = wide(extension);
         let mut info = OPENFILENAMEW {
             lStructSize: size_of::<OPENFILENAMEW>() as _,
             hwndOwner: GetActiveWindow(),
@@ -46,7 +51,7 @@ pub fn file(save: Option<&Path>) -> Option<PathBuf> {
             lpstrFile: buf.as_mut_ptr(),
             nMaxFile: buf.len() as _,
             lpstrDefExt: default.as_ptr(),
-            nFilterIndex: 1,
+            nFilterIndex: index,
             Flags: OFN_EXPLORER
                 | OFN_NOCHANGEDIR
                 | OFN_PATHMUSTEXIST
@@ -161,14 +166,30 @@ fn drag(paths: &[PathBuf]) -> Result<()> {
         Ok(())
     }
 }
-fn confirm(q: &str) -> bool {
-    unsafe {
-        MessageBoxW(
-            GetActiveWindow(),
-            wide(q).as_ptr(),
-            wide("SnapTool").as_ptr(),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
-        ) == IDYES
+fn edited_path(path: &Path) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let supported = matches!(output::ext(path).as_str(), "jpg" | "jpeg" | "bmp" | "png");
+    let suffix = if stem.to_ascii_lowercase().ends_with("_edited") {
+        ""
+    } else {
+        "_edited"
+    };
+    let extension = if supported {
+        path.extension().unwrap().to_string_lossy()
+    } else {
+        "png".into()
+    };
+    path.with_file_name(format!("{stem}{suffix}.{extension}"))
+}
+#[test]
+fn edited_copies_keep_the_format() {
+    for (name, edited) in [
+        ("file.JPG", "file_edited.JPG"),
+        ("file_edited.bmp", "file_edited.bmp"),
+        ("file_EDITED.png", "file_EDITED.png"),
+        ("file.gif", "file_edited.png"),
+    ] {
+        assert_eq!(edited_path(Path::new(name)), Path::new(edited));
     }
 }
 fn recycle(paths: &[PathBuf]) -> Result<()> {
@@ -285,7 +306,7 @@ struct Preferences {
     mics: Vec<(String, String)>,
 }
 impl Preferences {
-    fn apply(&mut self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
         let mut seen = std::collections::HashSet::new();
         for k in tray::KEYS {
             let key = self.settings.txt(k);
@@ -298,7 +319,9 @@ impl Preferences {
                 pair.0 != MOD_NOREPEAT
                     || (112..=135).contains(&pair.1)
                     || pair.1 == 44
-                    || pair.1 == 19,
+                    || pair.1 == 19
+                    || pair.1 == VK_SCROLL as u32
+                    || pair.1 == VK_INSERT as u32,
                 "Add Ctrl, Alt, Shift or Win to {key}"
             );
             unsafe {
@@ -309,6 +332,10 @@ impl Preferences {
                 UnregisterHotKey(null_mut(), 88);
             }
         }
+        Ok(())
+    }
+    fn apply(&mut self) -> Result<()> {
+        self.validate()?;
         save(&self.settings)?;
         if self.start != tray::startup() {
             tray::set_startup(self.start)?
@@ -318,18 +345,62 @@ impl Preferences {
 }
 impl eframe::App for Preferences {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if let Some(k) = self.listen.clone() {
+        if let Some(k) = self.listen.clone().filter(|_| ctx.input(|i| i.focused)) {
             ctx.request_repaint_after(Duration::from_millis(20));
             let down = |v: u16| unsafe { GetAsyncKeyState(v as i32) < 0 };
-            for key in 8..=145u16 {
+            for key in 8..=VK_OEM_7 {
                 if !down(key) {
                     continue;
                 }
+                let modified = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+                    .into_iter()
+                    .any(down);
                 let name = match key {
-                    VK_ESCAPE => {
+                    VK_DELETE | VK_BACK if !modified => {
+                        self.settings[&k] = "".into();
+                        self.listen = None;
+                        self.status = self
+                            .validate()
+                            .err()
+                            .map(|e| e.to_string())
+                            .unwrap_or_default();
+                        break;
+                    }
+                    VK_ESCAPE if !modified => {
                         self.listen = None;
                         break;
                     }
+                    VK_BACK => "Back".into(),
+                    VK_DELETE => "Delete".into(),
+                    VK_ESCAPE => "Escape".into(),
+                    VK_SCROLL => "Scroll".into(),
+                    VK_PAUSE => "Pause".into(),
+                    VK_INSERT => "Insert".into(),
+                    VK_PRIOR => "PageUp".into(),
+                    VK_NEXT => "PageDown".into(),
+                    VK_HOME => "Home".into(),
+                    VK_END => "End".into(),
+                    VK_LEFT => "Left".into(),
+                    VK_UP => "Up".into(),
+                    VK_RIGHT => "Right".into(),
+                    VK_DOWN => "Down".into(),
+                    VK_NUMPAD0..=VK_NUMPAD9 => format!("NumPad{}", key - VK_NUMPAD0),
+                    VK_MULTIPLY => "Multiply".into(),
+                    VK_ADD => "Add".into(),
+                    VK_SUBTRACT => "Subtract".into(),
+                    VK_DIVIDE => "Divide".into(),
+                    VK_DECIMAL => "Decimal".into(),
+                    VK_OEM_PLUS => "OemPlus".into(),
+                    VK_OEM_MINUS => "OemMinus".into(),
+                    VK_OEM_COMMA => "OemComma".into(),
+                    VK_OEM_PERIOD => "OemPeriod".into(),
+                    VK_OEM_1 => "OemSemicolon".into(),
+                    VK_OEM_2 => "OemQuestion".into(),
+                    VK_OEM_3 => "OemTilde".into(),
+                    VK_OEM_4 => "OemOpenBrackets".into(),
+                    VK_OEM_5 => "OemPipe".into(),
+                    VK_OEM_6 => "OemCloseBrackets".into(),
+                    VK_OEM_7 => "OemQuotes".into(),
                     VK_SNAPSHOT => "PrintScreen".into(),
                     VK_SPACE => "Space".into(),
                     VK_RETURN => "Enter".into(),
@@ -345,12 +416,17 @@ impl eframe::App for Preferences {
                     (VK_MENU, "Alt+"),
                     (VK_LWIN, "Win+"),
                 ] {
-                    if down(v) {
+                    if down(v) || v == VK_LWIN && down(VK_RWIN) {
                         text.push_str(m)
                     }
                 }
                 text.push_str(&name);
                 self.settings[&k] = text.into();
+                self.status = self
+                    .validate()
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_default();
                 self.listen = None;
                 break;
             }
@@ -387,7 +463,7 @@ impl eframe::App for Preferences {
  ScrollArea::vertical().show(ui,|ui|{
  let s=&mut self.settings;
  ui.heading("Shortcuts");for k in tray::KEYS{ui.horizontal(|ui|{ui.label(pretty(k));field(ui,s,k);if ui.button(if self.listen.as_deref()==Some(k){"Press keys…"}else{"Record keys"}).clicked(){self.listen=Some(k.into())}
- if ui.button("Clear").clicked(){s[k]="".into()}});}
+ if ui.button("Clear").clicked(){s[k]="".into();self.listen=None;self.status.clear()}});}
  ui.checkbox(&mut self.start,"Start with Windows");
  let sections=[("General","TrayClickAction TrayDoubleClickAction CopyToClipboard AutoSave OpenEditorAfterCapture ShowNotification BurstSeconds BurstMax"),("Saving","SaveFolder FileNameTemplate ImageFormat JpegQuality"),("Editor","DefaultTool EditorSaveOverwrites ConfirmCloseUnsaved RememberLastToolStyle ShowRecentStrip RecentStripCount CopyOnRecentSelect"),("Capture overlay","ShowMagnifier OverlayAccentColor OverlayDimPercent"),("Scrolling capture","ScrollMode ScrollToTopFirst ScrollMaxFrames ScrollMaxHeight ScrollSettleMs"),("Screen recording","RecordFolder RecordFps RecordShowCursor RecordSystemAudio RecordMicrophone RecordMicrophoneId"),("Updates","CheckForUpdates InstallUpdatesAutomatically")];
  for(title,keys) in sections{
@@ -427,6 +503,7 @@ struct Editor {
     fill: bool,
     texture: Option<TextureHandle>,
     zoom: f32,
+    fitted_zoom: f32,
     resize: Option<[u32; 2]>,
     dirty: bool,
     status: String,
@@ -455,6 +532,7 @@ impl Editor {
             fill: false,
             texture: None,
             zoom: 0.,
+            fitted_zoom: 1.,
             resize: None,
             dirty: false,
             status: String::new(),
@@ -478,19 +556,51 @@ impl Editor {
         self.texture = None;
         self.dirty = true;
     }
-    fn discard(&self) -> bool {
-        !self.dirty
-            || !self.settings.on("ConfirmCloseUnsaved")
-            || confirm("Discard unsaved changes?")
+    fn can_leave(&mut self) -> bool {
+        if !self.dirty || !self.settings.on("ConfirmCloseUnsaved") {
+            return true;
+        }
+        let answer = unsafe {
+            MessageBoxW(
+                GetActiveWindow(),
+                wide("Save your changes to this image?").as_ptr(),
+                wide("SnapTool").as_ptr(),
+                MB_YESNOCANCEL | MB_ICONQUESTION,
+            )
+        };
+        match answer {
+            IDNO => true,
+            IDYES => {
+                let result = self.write(false);
+                self.result(result);
+                !self.dirty // Save As cancellation or a write error keeps the document open.
+            }
+            _ => false,
+        }
     }
     fn open(&mut self, p: PathBuf, recent: bool) -> Result<()> {
-        if !self.discard() {
+        let unchanged = recent && self.path == p && !self.dirty;
+        if !unchanged && !self.can_leave() {
+            return Ok(());
+        }
+        let copy = recent && self.settings.on("CopyOnRecentSelect");
+        if unchanged && !copy {
             return Ok(());
         }
         let f = Frame::open(&p)?;
-        if recent && self.settings.on("CopyOnRecentSelect") {
-            f.copy(null_mut())?
+        self.status = if copy {
+            match f.copy(null_mut()) {
+                Ok(()) => "Copied to clipboard".into(),
+                Err(e) => format!("Copy failed: {e}"),
+            }
+        } else {
+            String::new()
+        };
+        if unchanged {
+            return Ok(());
         }
+        self.gallery.clear();
+        self.anchor = None;
         self.h = History::new(f);
         self.path = p;
         self.texture = None;
@@ -499,7 +609,6 @@ impl Editor {
         self.typing = false;
         self.dirty = false;
         self.zoom = 0.;
-        self.status.clear();
         Ok(())
     }
     fn copy(&mut self) -> Result<()> {
@@ -520,14 +629,12 @@ impl Editor {
         } else if !self.settings.on("EditorSaveOverwrites")
             || !matches!(output::ext(&path).as_str(), "jpg" | "jpeg" | "png" | "bmp")
         {
-            path = path.with_file_name(format!(
-                "{}_edited.png",
-                path.file_stem()
-                    .unwrap()
-                    .to_string_lossy()
-                    .trim_end_matches("_edited")
-            ))
+            path = edited_path(&path)
         }
+        ensure!(
+            matches!(output::ext(&path).as_str(), "jpg" | "jpeg" | "bmp" | "png"),
+            "Choose a PNG, JPEG or BMP filename"
+        );
         self.h
             .doc
             .flatten()
@@ -566,8 +673,11 @@ impl Editor {
             .recent
             .iter()
             .position(|p| p == &self.path)
-            .map_or(0, |i| if older { i + 1 } else { i.saturating_sub(1) });
-        if let Some(p) = self.recent.get(n) {
+            .map_or(
+                Some(0),
+                |i| if older { Some(i + 1) } else { i.checked_sub(1) },
+            );
+        if let Some(p) = n.and_then(|index| self.recent.get(index)) {
             self.open(p.clone(), true)?
         }
         Ok(())
@@ -602,18 +712,10 @@ impl Editor {
                 self.write(ctx.input(|i| i.modifiers.shift))?
             }
             if key(Key::Plus) || key(Key::Equals) {
-                self.zoom = if self.zoom == 0. {
-                    1.25
-                } else {
-                    (self.zoom * 1.25).min(16.)
-                }
+                self.zoom_by(1.25);
             }
             if key(Key::Minus) {
-                self.zoom = if self.zoom == 0. {
-                    0.8
-                } else {
-                    (self.zoom * 0.8).max(0.01)
-                }
+                self.zoom_by(0.8);
             }
             if key(Key::P) {
                 print(&self.h.doc.flatten())?
@@ -792,10 +894,19 @@ impl Editor {
             }
         }
     }
+    fn zoom_by(&mut self, factor: f32) {
+        let current = if self.zoom > 0. {
+            self.zoom
+        } else {
+            self.fitted_zoom
+        };
+        self.zoom = (current * factor).clamp(0.01, 16.);
+    }
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             for (i, t) in [
-                "Open", "Save", "Save as", "Copy", "Print", "Undo", "Redo", "Resize", "Fit", "100%",
+                "Open", "Save", "Save as", "Copy", "Print", "Undo", "Redo", "Resize", "Fit",
+                "100%", "Zoom out", "Zoom in",
             ]
             .iter()
             .enumerate()
@@ -817,7 +928,9 @@ impl Editor {
                                 5 | 6 => self.undo(i == 6),
                                 7 => self.resize = Some([self.h.doc.base.w, self.h.doc.base.h]),
                                 8 => self.zoom = 0.,
-                                _ => self.zoom = 1.,
+                                9 => self.zoom = 1.,
+                                10 => self.zoom_by(0.8),
+                                _ => self.zoom_by(1.25),
                             }
                             Ok(())
                         }
@@ -925,7 +1038,7 @@ impl Editor {
                             Color32::WHITE,
                         );
                     }
-                    let resp = resp.on_hover_text(p.display().to_string());
+                    let resp = resp.on_hover_text(format!("{}\nCtrl or Shift to select several, middle-click for a new window, drag to attach, Delete for Recycle Bin", p.display()));
                     if resp.clicked() {
                         if ui.input(|i| i.modifiers.shift) {
                             let a = self
@@ -943,9 +1056,8 @@ impl Editor {
                             }
                             self.anchor = Some(p.clone());
                         } else {
-                            self.gallery = vec![p.clone()];
-                            self.anchor = Some(p.clone());
-                            let r = self.open(p.clone(), true);
+                            let r=self.open(p.clone(),true);
+                            if r.is_ok() && self.path==p {self.gallery=vec![p.clone()]; self.anchor=Some(p.clone());}
                             self.result(r)
                         }
                     }
@@ -959,7 +1071,8 @@ impl Editor {
                         self.anchor = Some(p.clone())
                     }
                     if resp.drag_started() {
-                        self.result(drag(&self.gallery))
+                        let ordered:Vec<_>=self.recent.iter().filter(|file|self.gallery.contains(file)).cloned().collect();
+                        self.result(drag(&ordered))
                     }
                     resp.context_menu(|ui| {
                         if ui.button("Open").clicked() {
@@ -999,6 +1112,7 @@ impl Editor {
         let f = &self.h.doc.base;
         let size = vec2(f.w as f32, f.h as f32);
         let fit = (ui.available_size() / size).min_elem().min(1.);
+        self.fitted_zoom = fit;
         let zoom = if self.zoom > 0. { self.zoom } else { fit };
         let factor = ui.input(|i| i.zoom_delta());
         if factor != 1. {
@@ -1174,7 +1288,7 @@ fn texture(ctx: &egui::Context, img: &image::RgbaImage) -> TextureHandle {
 }
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.discard() {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.can_leave() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose)
         }
         let r = self.shortcuts(ctx);

@@ -305,6 +305,46 @@ fn picker_damage(bounds: RECT, old: Option<(RECT, RECT)>, selection: RECT, hint:
     bounds
 }
 
+// Include both positions of the full-width and full-height guides without
+// copying the entire desktop on each pointer move.
+struct DirtyRegion(HRGN);
+impl Drop for DirtyRegion {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.0);
+        }
+    }
+}
+impl DirtyRegion {
+    unsafe fn new(r: RECT) -> Result<Self> {
+        let region = CreateRectRgnIndirect(&r);
+        ensure!(!region.is_null());
+        Ok(Self(region))
+    }
+    unsafe fn include(&self, r: RECT) -> Result<()> {
+        let extra = Self::new(r)?;
+        ensure!(CombineRgn(self.0, self.0, extra.0, RGN_OR) != 0);
+        Ok(())
+    }
+}
+fn guides(bounds: RECT, p: POINT) -> [RECT; 2] {
+    [
+        rect(p.x, 0, 1, height(bounds)),
+        rect(0, p.y, width(bounds), 1),
+    ]
+}
+fn beside(cursor: i32, size: i32, start: i32, end: i32) -> i32 {
+    let after = cursor + 24;
+    let before = cursor - size - 24;
+    if after + size <= end {
+        after
+    } else if before >= start {
+        before
+    } else {
+        (end - size).max(start)
+    }
+}
+
 struct PickerPainter<'a> {
     s: &'a Settings,
     frozen: &'a Surface,
@@ -317,11 +357,11 @@ impl PickerPainter<'_> {
     fn draw(
         &self,
         back: &Surface,
-        previous: &mut Option<(RECT, RECT)>,
+        previous: &mut Option<(RECT, RECT, POINT)>,
         r: RECT,
         p: POINT,
         mon: RECT,
-    ) -> Result<RECT> {
+    ) -> Result<DirtyRegion> {
         let Self {
             s,
             frozen,
@@ -333,17 +373,29 @@ impl PickerPainter<'_> {
         let all = frozen.bounds;
         unsafe {
             let (x, y, w, h) = (r.left - all.left, r.top - all.top, width(r), height(r));
-            let px = (p.x + 24).min(mon.right - 330).max(mon.left) - all.left;
-            let py = (p.y + 24).min(mon.bottom - 159).max(mon.top) - all.top;
-            let hint = rect(px, py, 328, if s.on("ShowMagnifier") { 151 } else { 42 });
-            let damage = picker_damage(back.bounds, *previous, r, hint);
-            *previous = Some((r, hint));
-            let (dx, dy, dw, dh) = (damage.left, damage.top, width(damage), height(damage));
+            let hint_height = if s.on("ShowMagnifier") { 176 } else { 42 };
+            let px = beside(p.x, 328, mon.left, mon.right) - all.left;
+            let py = beside(p.y, hint_height, mon.top, mon.bottom) - all.top;
+            let hint = rect(px, py, 328, hint_height);
+            let pointer = POINT {
+                x: p.x - all.left,
+                y: p.y - all.top,
+            };
+            let base = picker_damage(back.bounds, previous.map(|(r, h, _)| (r, h)), r, hint);
+            let damage = DirtyRegion::new(base)?;
+            let lines = guides(back.bounds, pointer);
+            if let Some((_, _, old)) = *previous {
+                for line in guides(back.bounds, old).into_iter().chain(lines) {
+                    damage.include(line)?;
+                }
+            }
+            *previous = Some((r, hint, pointer));
+            let (dx, dy, dw, dh) = (0, 0, width(all), height(all));
             // Never expose the undimmed or partially composited desktop to DWM.
             let dc = back.dc;
             let saved = SaveDC(dc);
             ensure!(saved != 0);
-            IntersectClipRect(dc, dx, dy, damage.right, damage.bottom);
+            SelectClipRgn(dc, damage.0);
             BitBlt(dc, dx, dy, dw, dh, frozen.dc, dx, dy, SRCCOPY);
             AlphaBlend(
                 dc,
@@ -364,6 +416,9 @@ impl PickerPainter<'_> {
                 },
             );
             BitBlt(dc, x, y, w, h, frozen.dc, x, y, SRCCOPY);
+            for line in lines {
+                fill(dc, line, color);
+            }
             let brush = CreateSolidBrush(color);
             FrameRect(dc, &rect(x, y, w, h), brush);
             DeleteObject(brush);
@@ -380,7 +435,7 @@ impl PickerPainter<'_> {
                 dc,
                 px + 6,
                 py + 3,
-                &format!("{name}   {w} Ã— {h}   Â·   Esc cancels"),
+                &format!("{name}   {w} × {h}   ·   Esc cancels"),
             );
             label(
                 dc,
@@ -389,22 +444,41 @@ impl PickerPainter<'_> {
                 if video {
                     "Drag, click window or F for monitor"
                 } else {
-                    "Drag, click window, F monitor, S scroll"
+                    if scroll {
+                        "Drag, click window, S for normal capture"
+                    } else {
+                        "Drag, click window, F monitor, S scroll"
+                    }
                 },
             );
             if s.on("ShowMagnifier") {
+                let sample = GetPixel(frozen.dc, pointer.x, pointer.y);
+                fill(dc, rect(px, py + 43, 108, 108), 0x302520);
+                let sx = (pointer.x - 6).max(0);
+                let sy = (pointer.y - 6).max(0);
+                let sw = (pointer.x + 7).min(dw) - sx;
+                let sh = (pointer.y + 7).min(dh) - sy;
                 StretchBlt(
                     dc,
-                    px,
-                    py + 43,
-                    108,
-                    108,
+                    px + 2 + (sx - pointer.x + 6) * 8,
+                    py + 45 + (sy - pointer.y + 6) * 8,
+                    sw * 8,
+                    sh * 8,
                     frozen.dc,
-                    p.x - all.left - 6,
-                    p.y - all.top - 6,
-                    13,
-                    13,
+                    sx,
+                    sy,
+                    sw,
+                    sh,
                     SRCCOPY,
+                );
+                fill(dc, rect(px, py + 151, 245, 25), 0x302520);
+                fill(dc, rect(px + 5, py + 156, 15, 15), sample);
+                let [red, green, blue, _] = sample.to_le_bytes();
+                label(
+                    dc,
+                    px + 25,
+                    py + 155,
+                    &format!("{}, {}   #{red:02X}{green:02X}{blue:02X}", p.x, p.y),
                 );
                 fill(dc, rect(px + 49, py + 96, 11, 1), color);
                 fill(dc, rect(px + 54, py + 91, 1, 11), color);
@@ -450,8 +524,8 @@ fn select(s: &Settings, mode: &str, mut frozen: Surface, windows: Vec<RECT>) -> 
                     WM_KEYDOWN => match msg.wParam as u16 {
                         VK_ESCAPE => return Ok(Pick::Cancel),
                         VK_RETURN | 0x46 => full = true,
-                        0x53 if !video => {
-                            scroll = true;
+                        0x53 if !video && msg.lParam & (1 << 30) == 0 => {
+                            scroll = !scroll;
                             prev = None
                         }
                         k @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) => {
@@ -517,19 +591,21 @@ fn select(s: &Settings, mode: &str, mut frozen: Surface, windows: Vec<RECT>) -> 
                     scroll,
                 };
                 let damage = painter.draw(&back, &mut previous, r, p, mon)?;
-                let (dx, dy) = (damage.left, damage.top);
                 hud.paint(|screen| {
+                    let saved = SaveDC(screen);
+                    SelectClipRgn(screen, damage.0);
                     BitBlt(
                         screen,
-                        dx,
-                        dy,
-                        width(damage),
-                        height(damage),
+                        0,
+                        0,
+                        width(all),
+                        height(all),
                         back.dc,
-                        dx,
-                        dy,
+                        0,
+                        0,
                         SRCCOPY,
                     );
+                    RestoreDC(screen, saved);
                 });
             }
             MsgWaitForMultipleObjects(0, null(), 0, 30, QS_ALLINPUT);
@@ -813,6 +889,8 @@ fn picker_partial_frames_match_clean_redraws() -> Result<()> {
         };
         let mut previous = None;
         for (x, y, w) in [
+            (0, 0, 300),
+            (799, 479, 300),
             (50, 50, 300),
             (57, 58, 300),
             (370, 130, 300),
